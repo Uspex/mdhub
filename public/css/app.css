@@ -457,8 +457,14 @@ s.tglyph { text-decoration-thickness: 1.5px; }
   .row { height: 38px; }
   .menu .item { padding: 10px 14px; }
   .ed-plain { font-size: 15px; padding: 12px; }
-  .proj-btn .pb-title { max-width: 34vw; }
+  /* the rest of the first row takes ~236px: the title gets what is left, so the row fits down to 320px */
+  .proj-btn .pb-title { max-width: min(34vw, calc(100vw - 244px)); }
   #crumbs { padding: 0 12px; }
+  /* the sync badge is a coloured dot only, so the first header row never wraps; the text is in its menu */
+  .save-status:empty { display: none; }
+  .tb.sync-badge { font-size: 0; width: 30px; padding: 0; margin-left: auto; justify-content: center; }
+  .save-status:not(:empty) + .tb.sync-badge { margin-left: 2px; }
+  .tb.sync-badge::before { width: 8px; height: 8px; margin-right: 0; vertical-align: middle; }
 }
 
 /* ---------- sync icon (sync.js) ---------- */
