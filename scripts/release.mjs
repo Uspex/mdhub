@@ -58,6 +58,8 @@ if (!process.argv.includes('--readme-only')) {
     if (r.status !== 0) fail(`${script} failed.`);
   };
   console.log('== Android');
+  // the public APK speaks the phone language (its own screens exist in English and Russian); MDHUB_ANDROID_LANG overrides
+  process.env.MDHUB_ANDROID_LANG ??= 'auto';
   node('android/build.mjs', ['--public']);
   console.log('== Windows');
   node('windows/build.mjs', []);

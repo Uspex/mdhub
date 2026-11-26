@@ -1,11 +1,11 @@
 # MDhub builds
 
-Built by `scripts/release.mjs` on 26-11-2026 from version **0.1.1** (build `dd0dcfeba5f9`).
+Built by `scripts/release.mjs` on 26-11-2026 from version **0.1.5** (build `8150d0c7c9c3`).
 
 | File | For | Size | sha256 | How to install |
 |---|---|---|---|---|
-| [`android/MDhub.apk`](android/MDhub.apk) | Android 8.0+ | 25 KB | `86dcfc75acf1a63e6a2b8c1dbc6ab8b6e8c7aefb6be9b78cf91722cb4a2f5e35` | [EN](../docs/android.md) · [RU](../docs/ru/android.md) |
-| [`windows/MDhub.exe`](windows/MDhub.exe) | Windows 10/11 app window | 24 KB | `11bc32314ac832a187aeaa427fdb97f5533384fe6568aa1aa4703e434da29dc6` | [EN](../docs/windows.md) · [RU](../docs/ru/windows.md) |
+| [`android/MDhub.apk`](android/MDhub.apk) | Android 8.0+ | 29 KB | `4f75b87b6b0ac1338c0f2ab5282ac44dd81511d92a938efdac3ba85417d7c697` | [EN](../docs/android.md) · [RU](../docs/ru/android.md) |
+| [`windows/MDhub.exe`](windows/MDhub.exe) | Windows 10/11 app window | 25 KB | `3deb226c6a87736a9fae2efe86d15921b93b239c29acb5d2ac1989b9dfc3349b` | [EN](../docs/windows.md) · [RU](../docs/ru/windows.md) |
 
 - **Android** — a shell over MDhub on your server: install the APK, enter your server address (`https://…`) on first
   launch. Server setup: [docs/server.md](../docs/server.md) · [Russian](../docs/ru/server.md).

@@ -1,18 +1,18 @@
 {
-  "version": "0.1.1",
-  "build": "dd0dcfeba5f9",
+  "version": "0.1.5",
+  "build": "8150d0c7c9c3",
   "dirty": false,
   "date": "26-11-2026",
   "files": [
     {
       "name": "android/MDhub.apk",
-      "size": "25 KB",
-      "sha": "86dcfc75acf1a63e6a2b8c1dbc6ab8b6e8c7aefb6be9b78cf91722cb4a2f5e35"
+      "size": "29 KB",
+      "sha": "4f75b87b6b0ac1338c0f2ab5282ac44dd81511d92a938efdac3ba85417d7c697"
     },
     {
       "name": "windows/MDhub.exe",
-      "size": "24 KB",
-      "sha": "11bc32314ac832a187aeaa427fdb97f5533384fe6568aa1aa4703e434da29dc6"
+      "size": "25 KB",
+      "sha": "3deb226c6a87736a9fae2efe86d15921b93b239c29acb5d2ac1989b9dfc3349b"
     }
   ]
 }
