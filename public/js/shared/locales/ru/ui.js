@@ -96,6 +96,7 @@ export default {
 
   // projectmenu.js
   '{path} — folder unavailable': '{path} — папка недоступна',
+  'Folder unavailable': 'Папка недоступна',
   'Rename': 'Переименовать',
   'Copy the folder path': 'Скопировать путь к папке',
   'Remove from the list (files stay on disk)': 'Убрать из списка (файлы останутся на диске)',

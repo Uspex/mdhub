@@ -14,6 +14,7 @@ export default {
   'Project title': 'Название проекта',
   'Remove project': 'Убрать проект',
   '"{title}" will disappear from the list. The files in {root} will stay on disk.': '«{title}» исчезнет из списка. Файлы в {root} останутся на диске.',
+  '"{title}" will disappear from the list. Its files will stay on the server.': '«{title}» исчезнет из списка. Его файлы останутся на сервере.',
   'Remove': 'Убрать',
   'MDhub {version} · build {build}': 'MDhub {version} · сборка {build}',
   'Folder connected as project "{title}"': 'Папка подключена как проект «{title}»',

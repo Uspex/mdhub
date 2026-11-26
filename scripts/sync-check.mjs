@@ -95,7 +95,10 @@ try {
   const setCookie = login.headers.get('set-cookie');
   assert.match(setCookie, /HttpOnly/); assert.match(setCookie, /SameSite=Strict/); assert.match(setCookie, /Secure/);
   VPS.cookie = setCookie.split(';')[0];
-  assert.equal((await req(VPS, 'GET', '/api/projects')).status, 200);
+  const vpsProjects = await req(VPS, 'GET', '/api/projects');
+  assert.equal(vpsProjects.status, 200);
+  // the server keeps folder paths to itself: the list has no root
+  assert.ok(vpsProjects.data.projects.length && vpsProjects.data.projects.every((p) => p.id && p.title && !('root' in p)), JSON.stringify(vpsProjects.data));
   assert.match((await req(VPS, 'GET', '/')).data, /id="topbar"/);
   assert.equal((await req(VPS, 'GET', '/api/tree?project=nope')).data.error, 'Project not found: nope');
   assert.equal((await req(VPS, 'GET', '/api/tree?project=nope', null, { 'X-MDHub-Lang': 'ru' })).data.error, 'Проект не найден: nope'); // i18n-ok — the Russian translation

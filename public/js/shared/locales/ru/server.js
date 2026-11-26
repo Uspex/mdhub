@@ -34,6 +34,7 @@ export default {
   'Project not found: {id}': 'Проект не найден: {id}',
   'Project not found.': 'Проект не найден.',
   'The project folder is unavailable: {path}': 'Папка проекта недоступна: {path}',
+  'The project folder is unavailable.': 'Папка проекта недоступна.',
   'Enter a project name.': 'Введите название проекта.',
   'Enter the full path to the folder, for example D:\\Docs\\MyProject.': 'Укажите полный путь к папке, например D:\\Docs\\MyProject.',
   'This is a file, not a folder.': 'Это файл, а не папка.',

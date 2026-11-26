@@ -50,7 +50,11 @@ function saveProjects(projects) {
 function projectRoot(id) {
   const p = loadProjects().find((x) => x.id === id);
   if (!p) throw new HubError(404, 'Project not found: {id}', undefined, { id });
-  if (!fs.existsSync(p.root)) throw new HubError(404, 'The project folder is unavailable: {path}', undefined, { path: p.root });
+  if (!fs.existsSync(p.root)) {
+    // on a server the folder path is not shown to the browser
+    if (SERVER) throw new HubError(404, 'The project folder is unavailable.');
+    throw new HubError(404, 'The project folder is unavailable: {path}', undefined, { path: p.root });
+  }
   return p.root;
 }
 function addProject({ title, root, create }) {
@@ -68,7 +72,7 @@ function addProject({ title, root, create }) {
   const id = uniqueSlug(slugify(title), (s) => projects.some((p) => p.id === s));
   projects.push({ id, title, root });
   saveProjects(projects);
-  return { id, title, root };
+  return SERVER ? { id, title } : { id, title, root };
 }
 
 // MDhub window for Windows (local mode): .md from Explorer, folder picking via the system dialog (server/desktop.mjs)
@@ -125,7 +129,11 @@ const routes = {
   'POST /api/sync/link': (q, b, req) => { projectRoot(b.project); sync.link(b.project, b.remote); return sync.status(req); },
   'POST /api/sync/now': async (q, b, req) => { await sync.run(b.project); return sync.status(req); },
   'POST /api/sync/dismiss': (q, b, req) => { sync.dismiss(b.project, b.path); return sync.status(req); },
-  'GET /api/projects': () => ({ projects: loadProjects().map((p) => ({ ...p, available: fs.existsSync(p.root) })) }),
+  // on a server folder paths stay on the server: the list carries only id, title and availability
+  'GET /api/projects': () => ({ projects: loadProjects().map((p) => {
+    const available = fs.existsSync(p.root);
+    return SERVER ? { id: p.id, title: p.title, available } : { ...p, available };
+  }) }),
   'POST /api/projects': (q, b) => addProject(b),
   'POST /api/projects/rename': (q, b) => {
     const projects = loadProjects();

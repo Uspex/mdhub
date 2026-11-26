@@ -34,14 +34,16 @@ export function createProjectMenu(btn, cb) {
     const cur = p.id === cb.current();
     const text = h('span', { class: 'pm-text' },
       h('span', { class: 'pm-title', text: p.title }),
-      h('span', { class: 'pm-path', text: p.available ? p.root : t('{path} — folder unavailable', { path: p.root }) }));
-    const r = h('div', { class: `pm-proj${cur ? ' cur' : ''}${p.available ? '' : ' gone'}`, 'data-tip': editing ? null : p.root }, badge(p), text);
+      // on a server the folder path is not sent at all (p.root is missing) — nothing to show
+      p.root ? h('span', { class: 'pm-path', text: p.available ? p.root : t('{path} — folder unavailable', { path: p.root }) })
+        : p.available ? null : h('span', { class: 'pm-path', text: t('Folder unavailable') }));
+    const r = h('div', { class: `pm-proj${cur ? ' cur' : ''}${p.available ? '' : ' gone'}`, 'data-tip': editing || !p.root ? null : p.root }, badge(p), text);
     if (editing) {
       const act = (label, tip, run, danger) => h('button', { class: `mini-btn${danger ? ' danger' : ''}`, text: label, 'data-tip': tip,
         onclick: async (e) => { e.stopPropagation(); close(); await run(p); show(true); } });
       r.append(h('span', { class: 'pm-acts' },
         act('✎', t('Rename'), cb.rename),
-        h('button', { class: 'mini-btn', text: '⧉', 'data-tip': t('Copy the folder path'), onclick: (e) => { e.stopPropagation(); cb.copy(p); } }),
+        p.root ? h('button', { class: 'mini-btn', text: '⧉', 'data-tip': t('Copy the folder path'), onclick: (e) => { e.stopPropagation(); cb.copy(p); } }) : null,
         act('×', t('Remove from the list (files stay on disk)'), cb.remove, true)));
     } else r.onclick = () => { close(); if (!cur) cb.select(p.id); };
     return r;
@@ -76,7 +78,7 @@ export function createProjectMenu(btn, cb) {
       const p = cb.projects().find((x) => x.id === cb.current());
       btn.replaceChildren(...(p ? [badge(p, 'sm'), h('span', { class: 'pb-title', text: p.title })] : [h('span', { class: 'pb-title', text: t('Projects') })]),
         h('span', { class: 'ico chev-down' }));
-      btn.dataset.tip = p ? t('{path} — open the project list', { path: p.root }) : t('Open the project list');
+      btn.dataset.tip = p?.root ? t('{path} — open the project list', { path: p.root }) : t('Open the project list');
     },
     close,
   };

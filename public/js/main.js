@@ -113,7 +113,8 @@ async function renameProject(p) {
   if (v?.title) { try { await api.renameProject(p.id, v.title); await loadProjects(S.project); } catch (ex) { fail(ex); } }
 }
 async function removeProject(p) {
-  if (!(await confirmDialog({ title: t('Remove project'), text: t('"{title}" will disappear from the list. The files in {root} will stay on disk.', { title: p.title, root: p.root }), okLabel: t('Remove'), danger: true }))) return;
+  if (!(await confirmDialog({ title: t('Remove project'), text: p.root ? t('"{title}" will disappear from the list. The files in {root} will stay on disk.', { title: p.title, root: p.root })
+    : t('"{title}" will disappear from the list. Its files will stay on the server.', { title: p.title }), okLabel: t('Remove'), danger: true }))) return;
   try {
     await api.removeProject(p.id);
     if (p.id === S.project) { localStorage.removeItem('mdhub:project'); await loadProjects(); }
