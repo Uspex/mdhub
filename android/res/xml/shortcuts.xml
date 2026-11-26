@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- долгое нажатие на значок → «Сменить сервер» -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="server"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_server">
+        <intent
+            android:action="app.mdhub.android.SETUP"
+            android:targetPackage="app.mdhub.android"
+            android:targetClass="app.mdhub.android.MainActivity" />
+    </shortcut>
+</shortcuts>

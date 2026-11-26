@@ -1,0 +1,9 @@
+# скрипты и конфиги для Linux — всегда с LF (bash, sh и supervisor спотыкаются о CR), в том числе в рабочей копии на Windows
+deploy/*.sh text eol=lf
+deploy/*.conf text eol=lf
+deploy/*.example text eol=lf
+deploy/*.mjs text eol=lf
+# готовые сборки и значки — двоичные, без правок переводов строк
+*.apk binary
+*.exe binary
+*.ico binary

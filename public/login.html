@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MDhub — вход</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/app.css">
+  <style>
+    body { display: flex; align-items: flex-start; justify-content: center; padding: 18vh 12px 12px; overflow: auto; }
+    .login { width: 300px; background: var(--bg1); border: 1px solid var(--line2); border-radius: 10px; padding: 18px; }
+    .login .login-logo { font-weight: 700; letter-spacing: 1px; color: var(--text-hi); margin-bottom: 14px; }
+    .login .login-logo span { color: var(--accent); }
+    .login label { display: block; color: var(--text-dim); margin-bottom: 4px; }
+    .login input { width: 100%; background: var(--frame); border: 1px solid var(--line2); border-radius: var(--radius); padding: 7px 10px; outline: none; }
+    .login input:focus { border-color: var(--accent-dim); }
+    .login .err { color: var(--red); min-height: 18px; margin: 6px 0 4px; }
+    .login button { width: 100%; background: var(--accent); border: 1px solid transparent; border-radius: var(--radius); padding: 7px; color: var(--accent-ink); font-weight: 600; cursor: pointer; }
+    .login button:hover { background: var(--accent-soft); }
+    .login button:disabled { opacity: 0.5; cursor: default; }
+  </style>
+</head>
+<body>
+  <form class="login" id="login">
+    <div class="login-logo">MD<span>hub</span></div>
+    <label for="pw">Пароль</label>
+    <input id="pw" type="password" autocomplete="current-password" autofocus required>
+    <div class="err" id="err"></div>
+    <button id="ok">Войти</button>
+  </form>
+  <script type="module" src="js/login.js"></script>
+</body>
+</html>

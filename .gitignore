@@ -1,0 +1,11 @@
+node_modules/
+.env
+*.env
+!.env.example
+deploy.env
+version.json
+# ключи подписи и сборки — вне репозитория
+*.jks
+*.keystore
+*.pass
+dist/

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MDhub</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <button class="tb icon" id="btn-tree" data-tip="Показать или скрыть структуру" aria-label="Структура"><span class="ico side"></span></button>
+      <div class="logo" data-tip="MDhub — база знаний в md-файлах">M<span>↓</span></div>
+      <button class="proj-btn" id="btn-projects" data-tip="Открыть список проектов"></button>
+      <div class="tb-sep"></div>
+      <div id="tabs"></div>
+      <button class="tb icon" id="btn-tabs" hidden data-tip="Все открытые вкладки" aria-label="Все открытые вкладки"></button>
+      <button class="tb icon" id="btn-goto" data-tip="Перейти к файлу по названию (Ctrl+P)" aria-label="Найти файл"><span class="ico search"></span></button>
+      <button class="tb icon" id="btn-settings" data-tip="Настройки (Ctrl+,)" aria-label="Настройки"><span class="ico gear"></span></button>
+      <div id="save-status" class="save-status"></div>
+    </header>
+    <div id="main">
+      <aside id="left" class="panel">
+        <div class="side-actions">
+          <button class="side-new" id="btn-new-file" data-tip="Новый файл в выбранной папке"><span class="ico plus"></span><span>Новый файл</span></button>
+          <button class="side-sq" id="btn-new-dir" data-tip="Новая папка в выбранной папке" aria-label="Новая папка"><span class="ico dir-plus"></span></button>
+          <button class="side-sq" id="btn-all-files" data-tip="Показывать все файлы: картинки, прочие файлы и папки без .md" aria-label="Показывать все файлы"><span class="ico eye"></span></button>
+        </div>
+        <div class="panel-title left-modes" role="tablist">
+          <button class="left-mode on" id="mode-tree" type="button" role="tab" data-tip="Структура проекта">Структура</button>
+          <button class="left-mode" id="mode-find" type="button" role="tab" data-tip="Поиск по тексту всех документов (Ctrl+Shift+F)">Поиск</button>
+        </div>
+        <div id="tree" class="panel-body" tabindex="0"></div>
+        <div id="find" class="panel-body" hidden></div>
+        <button id="left-close" type="button" aria-label="Скрыть структуру"><span class="ico chev"></span><span class="grip"></span><span class="ico chev"></span></button>
+      </aside>
+      <button id="rail" type="button" aria-label="Показать структуру"><span class="ico chev"></span><span class="grip"></span><span class="ico chev"></span></button>
+      <section id="center">
+        <div id="toolbar"></div>
+        <div id="notice" hidden></div>
+        <div id="crumbs" hidden></div>
+        <div id="editors"><div id="empty">Выберите файл в структуре слева или создайте новый.</div></div>
+      </section>
+    </div>
+    <div id="statusbar"></div>
+  </div>
+  <div id="overlay" hidden></div>
+  <div id="toasts"></div>
+  <!--importmap-->
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

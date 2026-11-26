@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- «M↓» — как логотип MDhub; рисунок внутри безопасной зоны адаптивного значка (66 из 108) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#151B00"
+        android:pathData="M26,70 L26,38 L35,38 L42,55 L49,38 L58,38 L58,70 L51,70 L51,51 L45,65 L39,65 L33,51 L33,70 Z" />
+    <path android:fillColor="#151B00"
+        android:pathData="M68,38 L75,38 L75,57 L82,57 L71.5,70 L61,57 L68,57 Z" />
+</vector>
