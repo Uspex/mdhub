@@ -19,7 +19,8 @@
   --ico-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3L13 4.5' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --ico-plus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 3.2v9.6M3.2 8h9.6' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
   --ico-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M11.4 7.1a4.3 4.3 0 1 1-8.6 0 4.3 4.3 0 0 1 8.6 0zM10.3 10.3l3.2 3.2' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");
-  --ico-gear: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6.9 1.6h2.2l.4 1.8 1.2.7 1.7-.6 1.1 1.9-1.3 1.2v1.4l1.3 1.2-1.1 1.9-1.7-.6-1.2.7-.4 1.8H6.9l-.4-1.8-1.2-.7-1.7.6-1.1-1.9 1.3-1.2V7.3L2.5 6.1l1.1-1.9 1.7.6 1.2-.7z' fill='none' stroke='%23000' stroke-width='1.2' stroke-linejoin='round'/%3E%3Ccircle cx='8' cy='8' r='2' fill='none' stroke='%23000' stroke-width='1.2'/%3E%3C/svg%3E");
+  --ico-sync: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M13 8a5 5 0 0 0-8.9-3.1M4.1 2v2.9H7M3 8a5 5 0 0 0 8.9 3.1M11.9 14v-2.9H9' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --ico-gear:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6.9 1.6h2.2l.4 1.8 1.2.7 1.7-.6 1.1 1.9-1.3 1.2v1.4l1.3 1.2-1.1 1.9-1.7-.6-1.2.7-.4 1.8H6.9l-.4-1.8-1.2-.7-1.7.6-1.1-1.9 1.3-1.2V7.3L2.5 6.1l1.1-1.9 1.7.6 1.2-.7z' fill='none' stroke='%23000' stroke-width='1.2' stroke-linejoin='round'/%3E%3Ccircle cx='8' cy='8' r='2' fill='none' stroke='%23000' stroke-width='1.2'/%3E%3C/svg%3E");
   --ico-eye: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.5 8S3.9 3.5 8 3.5 14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z' fill='none' stroke='%23000' stroke-width='1.3' stroke-linejoin='round'/%3E%3Ccircle cx='8' cy='8' r='2' fill='none' stroke='%23000' stroke-width='1.3'/%3E%3C/svg%3E");
   --ico-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='3' width='12' height='10' rx='1.5' fill='none' stroke='%23000' stroke-width='1.3'/%3E%3Ccircle cx='5.8' cy='6.4' r='1.2'/%3E%3Cpath d='M2.6 12.2l3.9-3.7 2.4 2.2 2-1.8 2.6 2.6' fill='none' stroke='%23000' stroke-width='1.3' stroke-linejoin='round'/%3E%3C/svg%3E");
   --ico-other: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 1.8h5l3.2 3.2v8.7c0 .3-.2.5-.5.5H4c-.3 0-.5-.2-.5-.5V2.3c0-.3.2-.5.5-.5zM8.8 1.8v3.5h3.4' fill='none' stroke='%23000' stroke-width='1.2' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -68,10 +69,6 @@ input, select, button, textarea { font-family: inherit; font-size: inherit; colo
 .tb.danger { color: var(--red); }
 .tb:disabled { opacity: 0.4; cursor: default; }
 .tb-sep { width: 1px; height: 18px; background: var(--line2); flex: 0 0 auto; margin: 0 4px; }
-.save-status { display: flex; align-items: center; gap: 7px; flex: 0 1 auto; margin-left: auto; padding-left: 6px; color: var(--text-dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.save-status:not(:empty)::before { content: ""; flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.save-status.warn { color: var(--orange); }
-.save-status.warn::before { background: var(--orange); }
 
 /* ---------- project button and project list ---------- */
 .proj-btn { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; height: 30px; padding: 0 8px 0 5px; background: transparent; border: 0; border-radius: var(--radius); cursor: pointer; color: var(--text-hi); font-weight: 600; white-space: nowrap; }
@@ -372,7 +369,8 @@ s.tglyph { text-decoration-thickness: 1.5px; }
 .cm-md-tbltools .tb-sep { height: 14px; margin: 0 2px; }
 
 /* ---------- status bar ---------- */
-#statusbar { display: flex; gap: 16px; height: 26px; align-items: center; padding: 0 16px; background: var(--frame); color: var(--text-dim); font-size: 11.5px; flex: 0 0 auto; white-space: nowrap; overflow: hidden; }
+#statusbar { display: flex; justify-content: flex-end; gap: 16px; height: 26px; align-items: center; padding: 0 16px; background: var(--frame); color: var(--text-dim); font-size: 11.5px; flex: 0 0 auto; white-space: nowrap; overflow: hidden; }
+#statusbar .st-err { min-width: 0; margin-right: auto; color: var(--orange); overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- menus, dialogs, tooltips ---------- */
 .menu { position: fixed; z-index: 50; min-width: 210px; background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--island); padding: 5px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); }
@@ -395,6 +393,8 @@ s.tglyph { text-decoration-thickness: 1.5px; }
 .dialog .hint { color: var(--text-faint); font-size: 11.5px; overflow-wrap: anywhere; }
 .dialog .err { color: var(--red); font-size: 12px; }
 .dialog .text { line-height: 1.5; overflow-wrap: anywhere; }
+.dialog .del-list { margin: 10px 0 0; padding-left: 18px; max-height: 220px; overflow: auto; color: var(--text-dim); font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; }
+.dialog .del-list .more { list-style: none; margin-left: -18px; color: var(--text-faint); }
 /* the «Настройки» (settings) dialog (settings.js) */
 .dialog.settings { width: min(520px, 100%); }
 .set-group { color: var(--text-hi); font-size: 12.5px; font-weight: 600; padding-top: 4px; border-top: 1px solid var(--line); }
@@ -407,7 +407,7 @@ s.tglyph { text-decoration-thickness: 1.5px; }
 .set-langs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 14px; margin-bottom: 5px; }
 .dialog label.set-lang { flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-size: 13px; cursor: pointer; }
 .set-row .hint.err { color: var(--red); }
-.dialog .btns { display: flex; justify-content: flex-end; gap: 8px; padding: 0 16px 16px; }
+.dialog .btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 0 16px 16px; }
 .dialog .btns .tb { min-width: 84px; padding: 6px 14px; border-color: var(--line2); }
 .dialog .btns .tb:hover { background: var(--hover); border-color: var(--line3); }
 .dialog .btns .tb:focus-visible { outline: 2px solid var(--text-dim); outline-offset: 2px; }
@@ -460,23 +460,20 @@ s.tglyph { text-decoration-thickness: 1.5px; }
   /* the rest of the first row takes ~236px: the title gets what is left, so the row fits down to 320px */
   .proj-btn .pb-title { max-width: min(34vw, calc(100vw - 244px)); }
   #crumbs { padding: 0 12px; }
-  /* the sync badge is a coloured dot only, so the first header row never wraps; the text is in its menu */
-  .save-status:empty { display: none; }
-  .tb.sync-badge { font-size: 0; width: 30px; padding: 0; margin-left: auto; justify-content: center; }
-  .save-status:not(:empty) + .tb.sync-badge { margin-left: 2px; }
-  .tb.sync-badge::before { width: 8px; height: 8px; margin-right: 0; vertical-align: middle; }
+  .tb.sync-badge { margin-left: auto; }
 }
 
 /* ---------- sync icon (sync.js) ---------- */
-.sync-badge { flex: 0 0 auto; margin-left: 2px; color: var(--text-dim); font-size: 12px; }
-.sync-badge::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; background: var(--text-faint); }
-.sync-badge.ok::before { background: var(--accent); }
-.sync-badge.run::before { background: var(--text-hi); }
-.sync-badge.warn { color: var(--gold); }
-.sync-badge.warn::before { background: var(--gold); }
-.sync-badge.err { color: var(--red); }
-.sync-badge.err::before { background: var(--red); }
+.sync-badge { margin-left: 2px; }
+.ico.sync { -webkit-mask-image: var(--ico-sync); mask-image: var(--ico-sync); }
+.tb.sync-badge.off .ico { background-color: var(--text-faint); }
+.tb.sync-badge.ok .ico { background-color: var(--accent); }
+.tb.sync-badge.run .ico { background-color: var(--text-hi); animation: sync-spin 1s linear infinite; }
+.tb.sync-badge.warn .ico { background-color: var(--gold); }
+.tb.sync-badge.err .ico { background-color: var(--red); }
 .sync-badge[hidden] { display: none; }
+@keyframes sync-spin { to { transform: rotate(-360deg); } }
+@media (prefers-reduced-motion: reduce) { .tb.sync-badge.run .ico { animation-duration: 3s; } }
 
 /* ---------- the «Ссылка» (link) dialog: project files below the address field ---------- */
 .link-files { max-height: 34vh; min-height: 60px; overflow: auto; margin-top: -4px; padding: 4px; background: var(--frame); border: 1px solid var(--line2); border-radius: var(--radius); }

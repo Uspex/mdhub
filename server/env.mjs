@@ -93,7 +93,7 @@ export function loadSettings(argv = process.argv) {
     // PC: where to sync to
     syncUrl: (env.MDHUB_SYNC_URL || '').replace(/\/+$/, ''),
     syncToken: env.MDHUB_SYNC_TOKEN || '',
-    syncInterval: Math.max(5, Number(env.MDHUB_SYNC_INTERVAL || 15)),
+    syncInterval: Math.max(5, Number(env.MDHUB_SYNC_INTERVAL) || 10), // empty or not a number — 10 s
   };
   if (s.mode === 'server') {
     if (s.password.length < 8) throw new Error(t('Server mode: set MDHUB_PASSWORD of at least 8 characters in {file}.', { file }));

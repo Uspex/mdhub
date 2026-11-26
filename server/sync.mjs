@@ -221,24 +221,36 @@ export function createSyncClient(settings, deps) {
     let st = loadState(p.id);
     if (!st || st.remote !== remote) st = { remote, base: {}, cache: {}, conflicts: [] };
     st.manifests ??= {};
+    st.pending ??= []; // files deleted on the server, waiting for the owner's confirmation: [{ path, at }]
     const scan = scanFiles(p.root, st.cache);
     const L = scan.files;
     const R = (await call('GET', `/sync/v1/index?${qs({ project: remote })}`)).files;
     const B = st.base;
-    const done = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0 };
+    // a server project that became empty (reinstalled server, wrong project) — touch nothing on the PC
+    if (!Object.keys(R).length && Object.keys(B).length) {
+      throw new Error('The project on the server is empty, but it had files at the last sync. Nothing was changed on the PC. If the server was reinstalled, unlink the project and link it again.');
+    }
+    // contents that appeared on the server under a new name: a file deleted with the same contents was moved, not deleted
+    const arrived = new Set(Object.entries(R).filter(([rel]) => !(rel in B)).map(([, h]) => h));
+    const isPending = (rel) => st.pending.some((x) => x.path === rel);
+    const done = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, pending: 0 };
     const all = [...new Set([...Object.keys(L), ...Object.keys(R), ...Object.keys(B)])].sort();
     const setBase = (rel, h) => { if (h === null) delete B[rel]; else B[rel] = h; };
 
     for (const rel of all) {
       const l = L[rel] ?? null, r = R[rel] ?? null, b = B[rel] ?? null;
       const what = decide(l, r, b);
+      // the server got the file back or it was edited on the PC — no longer a deletion to confirm
+      if (what !== 'delete-local' && isPending(rel)) st.pending = st.pending.filter((x) => x.path !== rel);
       let abs;
       try { abs = syncPath(p.root, rel); } catch { continue; }
       try {
         if (what === 'same') setBase(rel, l);
         else if (what === 'pull') {
-          if (currentHash(abs) !== l) { again.add(p.id); continue; } // the file is being edited right now — next round
           const f = await call('GET', `/sync/v1/file?${qs({ project: remote, path: rel })}`);
+          // checked after the download, right before writing, with no await in between: a save made while the file
+          // was downloading (the editor, an agent) is not overwritten — it is handled in the next round
+          if (currentHash(abs) !== l) { again.add(p.id); continue; }
           writeAtomic(abs, Buffer.from(f.data, 'base64'));
           setBase(rel, f.hash); done.pulled++;
         } else if (what === 'push') {
@@ -247,8 +259,13 @@ export function createSyncClient(settings, deps) {
           setBase(rel, h); done.pushed++;
         } else if (what === 'delete-local') {
           if (currentHash(abs) !== l) { again.add(p.id); continue; }
-          trashFile(p.root, rel, 'sync');
-          setBase(rel, null); done.deletedLocal++;
+          if (arrived.has(l)) { // moved or renamed on the server: the same contents arrived under another name
+            trashFile(p.root, rel, 'sync');
+            setBase(rel, null); done.deletedLocal++;
+          } else { // deleted on the server — the PC copy stays until the owner confirms (resolveDeletions)
+            if (!isPending(rel)) st.pending.push({ path: rel, at: new Date().toISOString() });
+            done.pending++;
+          }
         } else if (what === 'delete-remote') {
           await call('POST', '/sync/v1/delete', { project: remote, path: rel, base: r });
           setBase(rel, null); done.deletedRemote++;
@@ -289,7 +306,7 @@ export function createSyncClient(settings, deps) {
     saveState(p.id, st);
     const changedLocal = done.pulled + done.deletedLocal + done.conflicts;
     if (changedLocal) deps.changed?.(p.id);
-    if (Object.values(done).some(Boolean)) deps.log?.(`sync ${p.id}: ${JSON.stringify(done)}`);
+    if (Object.entries(done).some(([k, v]) => v && k !== 'pending')) deps.log?.(`sync ${p.id}: ${JSON.stringify(done)}`);
     return done;
   }
 
@@ -337,7 +354,7 @@ export function createSyncClient(settings, deps) {
       projects[p.id] = {
         remote: p.sync, state: live[p.id]?.state ?? (st?.lastError ? 'error' : 'idle'),
         error: errorText(req, live[p.id] ?? null, st), lastOk: st?.lastOk ?? null,
-        conflicts: st?.conflicts ?? [], skipped: st?.skipped ?? [],
+        conflicts: st?.conflicts ?? [], skipped: st?.skipped ?? [], pending: st?.pending ?? [],
       };
     }
     return { enabled, url: settings.syncUrl, interval: settings.syncInterval, projects, self: deps.self?.() ?? null, server };
@@ -356,11 +373,39 @@ export function createSyncClient(settings, deps) {
     delete live[id];
     if (remote) soon(id, 200);
   }
+  /**
+   * Files deleted on the server (st.pending): action 'delete' — move the PC copies to the .mdhub_trash bin too;
+   * 'keep' — keep them, the next sync sends them back to the server. paths — only these (default — all).
+   * A copy edited on the PC since the last sync is never deleted: it goes back to the server.
+   */
+  async function resolveDeletions(id, action, paths) {
+    if (action !== 'delete' && action !== 'keep') throw new HubError(400, 'Unknown action: {action}', undefined, { action: String(action) });
+    while (running.has(id)) await running.get(id).catch(() => {}); // the state is written by a sync — wait for it
+    const p = deps.projects().find((x) => x.id === id && x.sync);
+    const st = loadState(id);
+    if (!p || !st?.pending?.length) return { deleted: 0, kept: 0 };
+    const pick = new Set(Array.isArray(paths) && paths.length ? paths : st.pending.map((x) => x.path));
+    let deleted = 0, kept = 0;
+    for (const { path: rel } of st.pending.filter((x) => pick.has(x.path))) {
+      let abs;
+      try { abs = syncPath(p.root, rel); } catch { continue; }
+      const cur = currentHash(abs), base = st.base[rel] ?? null;
+      if (action === 'delete' && cur !== null && cur === base) { trashFile(p.root, rel, 'sync'); deleted++; }
+      else kept++;
+      delete st.base[rel]; // kept or edited: local only now → the next sync sends it to the server
+    }
+    st.pending = st.pending.filter((x) => !pick.has(x.path));
+    saveState(id, st);
+    if (deleted) deps.changed?.(id);
+    deps.log?.(`sync ${id}: ${JSON.stringify({ confirmedDelete: deleted, keptRestore: kept })}`);
+    soon(id, 200);
+    return { deleted, kept };
+  }
   function dismiss(id, rel) {
     const st = loadState(id);
     if (!st) return;
     st.conflicts = rel ? st.conflicts.filter((c) => c.path !== rel && c.copy !== rel) : [];
     saveState(id, st);
   }
-  return { enabled, start, run, soon, status, remotes, link, dismiss };
+  return { enabled, start, run, soon, status, remotes, link, dismiss, resolveDeletions };
 }

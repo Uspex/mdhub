@@ -129,6 +129,7 @@ const routes = {
   'POST /api/sync/link': (q, b, req) => { projectRoot(b.project); sync.link(b.project, b.remote); return sync.status(req); },
   'POST /api/sync/now': async (q, b, req) => { await sync.run(b.project); return sync.status(req); },
   'POST /api/sync/dismiss': (q, b, req) => { sync.dismiss(b.project, b.path); return sync.status(req); },
+  'POST /api/sync/deletions': async (q, b, req) => { projectRoot(b.project); await sync.resolveDeletions(b.project, b.action, b.paths); return sync.status(req); },
   // on a server folder paths stay on the server: the list carries only id, title and availability
   'GET /api/projects': () => ({ projects: loadProjects().map((p) => {
     const available = fs.existsSync(p.root);

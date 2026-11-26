@@ -3,6 +3,7 @@
 // The status is fetched from the server every 5 s.
 import { h, $, toast, showMenu } from './dom.js';
 import { api } from './api.js';
+import { openOverlay } from './dialogs.js';
 import { compareBuilds } from './shared/version.js';
 import { t, lang } from './i18n.js';
 
@@ -10,10 +11,12 @@ const POLL_MS = 5000;
 const hub = () => window.__mdhub;
 let config = null, status = null;
 
-const badge = h('button', { class: 'tb sync-badge', hidden: true });
-$('#save-status').after(badge);
+const badge = h('button', { class: 'tb icon sync-badge', hidden: true }, h('span', { class: 'ico sync' }));
+const setBadge = (cls, label) => { badge.className = `tb icon sync-badge ${cls}`; badge.setAttribute('aria-label', label); };
+$('#btn-settings').after(badge);
 
-const ver = (v) => (v?.version ? `${v.version} · ${v.build}` : '—');
+// the version number only: the commit hash is not shown
+const ver = (v) => v?.version ?? '—';
 const pad2 = (n) => String(n).padStart(2, '0');
 const whenOf = (iso) => { // DD-MM-YYYY HH:MM
   if (!iso) return '—';
@@ -34,13 +37,14 @@ function render() {
   else if (!p) { text = t('Not synced'); cls = 'off'; tip = t('The project is not linked to a server. Click to link'); }
   else if (p.state === 'running') { text = t('Syncing…'); cls = 'run'; tip = t('Syncing with the server'); }
   else if (p.state === 'error') { text = t('Offline'); cls = 'err'; tip = t('Sync error: {error}', { error: p.error }); }
+  else if (p.pending?.length) { text = t('Deleted on the server: {n}', { n: p.pending.length }); cls = 'warn'; tip = t('Files were deleted on the server. Click to confirm'); }
   else if (p.conflicts.length) { text = t('Conflicts: {n}', { n: p.conflicts.length }); cls = 'warn'; tip = t('Some files were changed on both sides. Click for the list'); }
   else { text = t('Synced'); cls = 'ok'; tip = t('Synced with {url} at {time}', { url: status.url, time: timeOf(p.lastOk) }); }
   const cmp = status?.self && compareBuilds(status.self, status.server);
   if (cmp && cmp.level !== 'same') tip += `. ${t('Server version {version}: {status}', { version: ver(status.server), status: t(cmp.text) })}`;
-  badge.textContent = text;
-  badge.className = `tb sync-badge ${cls}`;
-  badge.dataset.tip = tip;
+  setBadge(cls, text);
+  // the badge is an icon only: counters and "Offline" go into the tip
+  badge.dataset.tip = cls === 'warn' || cls === 'err' ? `${text}. ${tip}` : tip;
 }
 
 async function refresh() {
@@ -49,6 +53,38 @@ async function refresh() {
     if (config.sync) status = await api.syncStatus();
   } catch { /* the server is restarting — try next time */ }
   render();
+  askDeletions();
+}
+
+// ---------- files deleted on the server: the PC copies are deleted only after the owner confirms ----------
+const asked = new Map(); // project → paths already asked about (the dialog is not repeated; the badge and menu stay)
+let asking = false;
+function askDeletions(force = false) {
+  const id = hub()?.state.project, p = current();
+  if (!p?.pending?.length || asking || !$('#overlay').hidden && !force) return;
+  const paths = p.pending.map((x) => x.path);
+  const seen = asked.get(id) ?? new Set();
+  if (!force && paths.every((x) => seen.has(x))) return;
+  asked.set(id, new Set(paths));
+  asking = true;
+  const resolve = async (action) => {
+    try { status = await api.syncDeletions(id, action, paths); render(); } catch (e) { toast(e.message, true); }
+    if (action === 'delete') hub().poll?.();
+  };
+  const more = paths.length > 12 ? [h('li', { class: 'more', text: t('… and {n} more', { n: paths.length - 12 }) })] : [];
+  const btn = (cls, label, run) => h('button', { class: `tb ${cls}`, text: label, onclick: () => { close(true); run?.(); } });
+  const del = btn('danger', t('Delete on the PC'), () => resolve('delete'));
+  const dialog = h('div', { class: 'dialog' },
+    h('h2', { text: t('Files were deleted on the server') }),
+    h('div', { class: 'body' },
+      h('div', { class: 'text', text: t('Delete them on the PC too? They go to the .mdhub_trash bin. If you keep them, they are sent back to the server.') }),
+      h('ul', { class: 'del-list' }, paths.slice(0, 12).map((x) => h('li', { text: x })), more)),
+    h('div', { class: 'btns' },
+      btn('', t('Later')),
+      btn('', t('Keep and restore on the server'), () => resolve('keep')),
+      del));
+  const close = openOverlay(dialog, () => { asking = false; });
+  del.focus();
 }
 
 async function linkMenu(x, y) {
@@ -70,17 +106,19 @@ badge.onclick = async () => {
   const id = hub()?.state.project, p = current();
   const items = [];
   if (config.sync && id) {
-    if (status?.self) items.push(...versionLines());
+    const synced = p && p.state !== 'error' ? ` · ${t('Last sync: {time}', { time: timeOf(p.lastOk) })}` : '';
+    if (status?.self) items.push(...versionLines(synced));
     if (p) {
       items.push({ label: t('Server: {url} · project "{project}"', { url: status.url, project: p.remote }) });
-      items.push({ label: p.state === 'error' ? t('Error: {error}', { error: p.error }) : t('Last sync: {time}', { time: timeOf(p.lastOk) }) });
+      if (p.state === 'error') items.push({ label: t('Error: {error}', { error: p.error }) });
       if (p.skipped.length) items.push({ label: t('Not synced (larger than 15 MB): {n}', { n: p.skipped.length }), run: () => toast(p.skipped.join(', ')) });
       items.push('-');
-      items.push({ label: t('Sync now'), run: async () => { badge.textContent = t('Syncing…'); try { status = await api.syncNow(id); } catch (e) { toast(e.message, true); } render(); hub().poll?.(); } });
+      items.push({ label: t('Sync now'), run: async () => { setBadge('run', t('Syncing…')); try { status = await api.syncNow(id); } catch (e) { toast(e.message, true); } render(); hub().poll?.(); } });
       for (const c of p.conflicts) {
         items.push({ label: t('Conflict: {path} — the server version is in {copy}', { path: c.path, copy: c.copy.split('/').pop() }), run: () => { hub().tree.reveal?.(c.copy); hub().openFile(c.copy); } });
       }
       if (p.conflicts.length) items.push({ label: t('Remove the conflicts from the list'), run: async () => { status = await api.syncDismiss(id); render(); } });
+      if (p.pending?.length) items.push({ label: t('Deleted on the server: {n} — decide…', { n: p.pending.length }), warn: true, run: () => askDeletions(true) });
       items.push('-');
       items.push({ label: t('Link to another project…'), run: () => linkMenu(x, y) });
       items.push({ label: t('Unlink from the server'), danger: true, run: async () => { status = await api.syncLink(id, null); render(); toast(t('The project is unlinked. The files on the PC and on the server stay as they are.')); } });
@@ -95,11 +133,15 @@ badge.onclick = async () => {
   if (items.length) showMenu(x, y, items);
 };
 
-/** PC: own version and the server version. */
-function versionLines() {
+/** PC: the current version and the last sync time; the PC and the server lines only when the server runs different code. */
+function versionLines(synced) {
   const cmp = compareBuilds(status.self, status.server);
-  const out = [{ label: t('MDhub on the PC: {version}', { version: ver(status.self) }) + (status.self.dirty ? ` · ${t('has changes not in git')}` : '') }];
-  if (status.server) out.push({ label: t('On the server: {version} — {status}', { version: ver(status.server), status: t(cmp.text) }), warn: cmp.level !== 'same' });
+  const out = [];
+  if (!cmp || cmp.level === 'same') out.push({ label: `MDhub ${ver(status.self)}${synced}` });
+  else {
+    out.push({ label: t('MDhub on the PC: {version}', { version: ver(status.self) }) + synced });
+    out.push({ label: t('On the server: {version} — {status}', { version: ver(status.server), status: t(cmp.text) }), warn: true });
+  }
   out.push('-');
   return out;
 }

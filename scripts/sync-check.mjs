@@ -179,7 +179,12 @@ try {
 
   // ---------- deletion and move ----------
   await req(VPS, 'POST', '/api/delete', { project: 'docs', path: 'zametka_s_telefona.md' });
-  await pcSync();
+  st = await pcSync();
+  // a deletion on the server waits for confirmation on the PC
+  assert.ok(exists(PC, 'zametka_s_telefona.md'));
+  assert.deepEqual(st.pending.map((x) => x.path), ['zametka_s_telefona.md']);
+  st = (await req(PC, 'POST', '/api/sync/deletions', { project: 'docs', action: 'delete' })).data.projects.docs;
+  assert.equal(st.pending.length, 0);
   assert.ok(!exists(PC, 'zametka_s_telefona.md'));
   const trashed = fs.readdirSync(path.join(PC.docs, '.mdhub_trash'));
   assert.ok(trashed.some((d) => fs.existsSync(path.join(PC.docs, '.mdhub_trash', d, 'zametka_s_telefona.md'))));
@@ -187,7 +192,7 @@ try {
   assert.equal(mv.status, 200, JSON.stringify(mv.data));
   await sleep(1600); await pcSync();
   assert.ok(!exists(VPS, 'main_loop.md') && exists(VPS, 'design/main_loop.md')); same();
-  step('a deletion on the server — on the PC the file is in the .mdhub_trash bin; a move on the PC — the file moved on the server');
+  step('a deletion on the server waits for confirmation on the PC, then the file goes to the .mdhub_trash bin; a move on the PC — the file moved on the server');
 
   // ---------- deleted on one side, edited on the other ----------
   write(VPS, 'frontmatter_example.md', read(VPS, 'frontmatter_example.md') + '\nЕщё правка на сервере.\n'); // i18n-ok — test data

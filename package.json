@@ -14,7 +14,7 @@
   },
   "scripts": {
     "start": "node server/main.mjs",
-    "test": "node --test test/core.test.mjs test/sync.test.mjs test/version.test.mjs"
+    "test": "node --test test/core.test.mjs test/sync.test.mjs test/sync-client.test.mjs test/version.test.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.1",

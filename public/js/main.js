@@ -129,7 +129,7 @@ const projectMenu = createProjectMenu($('#btn-projects'), {
 });
 // version at the bottom of the project list; refreshed on every list open (a build bumps the number without a restart)
 let versionLabel = '';
-const loadVersion = () => api.config().then((c) => { versionLabel = c.version ? `${t('MDhub {version} · build {build}', { version: c.version, build: c.build })}${c.dirty ? ` · ${t('has changes not in git')}` : ''}` : ''; }).catch(() => {});
+const loadVersion = () => api.config().then((c) => { versionLabel = c.version ? `${`MDhub ${c.version}`}${c.dirty ? ` · ${t('has changes not in git')}` : ''}` : ''; }).catch(() => {});
 loadVersion();
 $('#btn-projects').addEventListener('pointerdown', loadVersion);
 
@@ -218,13 +218,13 @@ async function replaceImageFile(im) {
   const [file] = await pickImages(false);
   if (!file) return;
   if (file.size > IMAGE_MAX) return toast(t('Image "{name}" is larger than 15 MB.', { name: file.name }), true);
-  setStatus(t('Uploading image…'));
+  setBusy(t('Uploading image…'));
   try {
     const r = await api.replaceImage(S.project, im.path, await toBase64(file));
     im.hash = r.hash;
     await im.ed.reload(fileUrl(im.path));
-    setStatus(t('Image replaced'));
-  } catch (e) { setStatus(''); fail(e); }
+    setBusy('');
+  } catch (e) { setBusy(''); fail(e); }
 }
 async function closeTab(path) {
   const x = tab(path);
@@ -252,14 +252,12 @@ function save(x) {
   clearTimeout(x.timer);
   if (!x.dirty || x.conflict || x.gone) return Promise.resolve();
   const content = x.ed.value;
-  setStatus(t('Saving…'));
   x.saving = api.save(S.project, x.path, content, x.hash).then((r) => {
-    x.hash = r.hash; x.saved = content;
-    setStatus(t('Saved {time}', { time: new Date().toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }) }));
+    x.hash = r.hash; x.saved = content; x.saveError = '';
     if (leftMode === 'find') finder.refresh();
   }).catch((e) => {
-    if (e.status === 409) { if (e.data?.gone) x.gone = true; else x.conflict = true; setStatus(t('Not saved: the file was changed on disk'), true); }
-    else { setStatus(t('Not saved: {error}', { error: e.message }), true); x.timer = setTimeout(() => save(x), 5000); }
+    if (e.status === 409) { if (e.data?.gone) x.gone = true; else x.conflict = true; x.saveError = t('Not saved: the file was changed on disk'); }
+    else { x.saveError = t('Not saved: {error}', { error: e.message }); x.timer = setTimeout(() => save(x), 5000); }
   }).finally(() => {
     x.saving = null;
     x.dirty = x.ed.value !== x.saved;
@@ -269,7 +267,10 @@ function save(x) {
   return x.saving;
 }
 const flushAll = () => Promise.all(S.tabs.map((x) => save(x)));
-function setStatus(text, warn = false) { const el = $('#save-status'); el.textContent = text; el.classList.toggle('warn', warn); }
+// the status bar shows only what needs attention: a save error of the tab (x.saveError) and an image upload in progress
+let busy = '';
+function setBusy(text) { busy = text; renderStatus(); }
+const statusExtra = (x) => [busy && h('span', { text: busy }), x?.saveError && h('span', { class: 'st-err', text: x.saveError })].filter(Boolean);
 
 function renderNotice() {
   const x = tab(), el = $('#notice');
@@ -303,7 +304,7 @@ function crumbs(path) {
 function renderStatus() {
   const x = tab(), el = $('#statusbar'), cr = $('#crumbs'); // file path goes above the text, the rest — into the status bar
   cr.hidden = !x;
-  if (!x) { cr.replaceChildren(); el.replaceChildren(h('span', { text: S.project ? tn(tree.files().length, '{n} file', '{n} files') : '' })); return; }
+  if (!x) { cr.replaceChildren(); el.replaceChildren(...statusExtra(), h('span', { text: S.project ? tn(tree.files().length, '{n} file', '{n} files') : '' })); return; }
   const img = isImgTab(x), c = x.ed.caretInfo;
   if (!img) toolbar.update(c);
   if (cr.firstChild?.dataset.tip !== x.path || cr.dataset.rev !== S.rev) {
@@ -312,14 +313,14 @@ function renderStatus() {
     const path = x.path, btn = h('button', { class: 'tb icon crumb-copy', 'data-tip': t('Copy the file address from the project root'), 'aria-label': t('Copy the file address'), onclick: () => copy(path) }, h('span', { class: 'ico copy' }));
     cr.replaceChildren(crumbs(path), btn);
   }
-  if (img) return el.replaceChildren(h('span', { text: x.ed.info }), h('span', { text: basename(x.path).split('.').pop().toUpperCase() }));
-  el.replaceChildren(h('span', { text: c.cell ? t('Ln {line}, cell {cell}, col {col}', { line: c.line, cell: c.cell.c + 1, col: c.col }) : t('Ln {line}, col {col}', { line: c.line, col: c.col }) }), h('span', { text: t('{n} chars', { n: x.ed.value.length }) }), h('span', { text: x.eol }));
+  if (img) return el.replaceChildren(...statusExtra(x), h('span', { text: x.ed.info }), h('span', { text: basename(x.path).split('.').pop().toUpperCase() }));
+  el.replaceChildren(...statusExtra(x), h('span', { text: c.cell ? t('Ln {line}, cell {cell}, col {col}', { line: c.line, cell: c.cell.c + 1, col: c.col }) : t('Ln {line}, col {col}', { line: c.line, col: c.col }) }), h('span', { text: t('{n} chars', { n: x.ed.value.length }) }), h('span', { text: x.eol }));
 }
 async function reload(x) {
   if (isImgTab(x)) { x.gone = false; await x.ed.reload(fileUrl(x.path)); renderTabs(); return; }
   try {
     const doc = await api.file(S.project, x.path);
-    x.hash = doc.hash; x.eol = doc.eol; x.saved = doc.content; x.conflict = false; x.gone = false;
+    x.hash = doc.hash; x.eol = doc.eol; x.saved = doc.content; x.conflict = false; x.gone = false; x.saveError = '';
     x.ed.reset(doc.content);
     x.dirty = false;
     renderTabs();
@@ -582,7 +583,7 @@ async function uploadImage(d, file) {
  */
 async function insertImages(d, files, block = false) {
   const project = S.project, marks = [];
-  setStatus(t('Uploading image…'));
+  setBusy(t('Uploading image…'));
   for (const file of files) {
     try {
       // caption — the original file name; a clipboard image has no name (the browser calls it "image" in its own language)
@@ -590,7 +591,7 @@ async function insertImages(d, files, block = false) {
       marks.push(`![${/^(image|изображение)$/i.test(own) ? '' : own}](${await uploadImage(d, file)})`); // i18n-ok: the browser's default name, not shown
     } catch (e) { fail(e); }
   }
-  setStatus('');
+  setBusy('');
   if (project !== S.project || !S.tabs.includes(d)) return;
   if (marks.length) d.ed.cmd(block ? 'block' : 'insert', marks.join('\n\n')); else d.ed.focus();
 }
@@ -614,8 +615,8 @@ const imageCaption = (alt) => formDialog({
 async function replaceImage(d) {
   const [file] = await pickImages(false);
   if (!file) return null;
-  setStatus(t('Uploading image…'));
-  try { return await uploadImage(d, file); } catch (e) { fail(e); return null; } finally { setStatus(''); }
+  setBusy(t('Uploading image…'));
+  try { return await uploadImage(d, file); } catch (e) { fail(e); return null; } finally { setBusy(''); }
 }
 
 const toolbar = buildToolbar($('#toolbar'), (name, ...args) => tab()?.ed.cmd(name, ...args), {

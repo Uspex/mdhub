@@ -43,6 +43,7 @@ const real = {
   syncStatus: () => call('GET', '/api/sync/status'),
   syncRemotes: () => call('GET', '/api/sync/remotes'),
   syncLink: (project, remote) => call('POST', '/api/sync/link', { project, remote }),
+  syncDeletions: (project, action, paths) => call('POST', '/api/sync/deletions', { project, action, paths }),
   syncNow: (project) => call('POST', '/api/sync/now', { project }),
   syncDismiss: (project, path) => call('POST', '/api/sync/dismiss', { project, path }),
 };

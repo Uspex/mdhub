@@ -16,7 +16,6 @@ export default {
   '"{title}" will disappear from the list. The files in {root} will stay on disk.': '«{title}» исчезнет из списка. Файлы в {root} останутся на диске.',
   '"{title}" will disappear from the list. Its files will stay on the server.': '«{title}» исчезнет из списка. Его файлы останутся на сервере.',
   'Remove': 'Убрать',
-  'MDhub {version} · build {build}': 'MDhub {version} · сборка {build}',
   'Folder connected as project "{title}"': 'Папка подключена как проект «{title}»',
   'The file is not in the structure: {path}': 'Файла нет в структуре: {path}',
   // tabs, images
@@ -24,7 +23,6 @@ export default {
   'Inserted into "{title}"': 'Вставлено в «{title}»',
   'Image "{name}" is larger than 15 MB.': 'Картинка «{name}» больше 15 МБ.',
   'Uploading image…': 'Загрузка картинки…',
-  'Image replaced': 'Картинка заменена',
   'Could not read the file "{name}".': 'Не удалось прочитать файл «{name}».',
   'Image caption': 'Подпись картинки',
   'Shown on hover over the image and in its place if the file is missing. Can be left empty.': 'Видна при наведении на картинку и вместо неё, если файла нет. Можно оставить пустой.',
@@ -35,8 +33,6 @@ export default {
   'Close others': 'Закрыть остальные',
   'Close all': 'Закрыть все',
   // saving and edits on disk
-  'Saving…': 'Сохранение…',
-  'Saved {time}': 'Сохранено {time}',
   'Not saved: the file was changed on disk': 'Не сохранено: файл изменён на диске',
   'Not saved: {error}': 'Не сохранено: {error}',
   'The image file is no longer on disk: it was deleted or moved outside MDhub.': 'Файла картинки больше нет на диске: его удалили или переместили мимо MDhub.',

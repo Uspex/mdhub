@@ -17,7 +17,7 @@ the server and carries changes both ways.
 3. Restart MDhub on the PC, open the project → sync icon in the header → **Привязать к проекту на сервере…** (Link to a
    server project) → choose the project.
 
-The first sync uploads the files; after that MDhub syncs every 15 s (`MDHUB_SYNC_INTERVAL`) and one second after an edit.
+The first sync uploads the files; after that MDhub syncs every 10 s (`MDHUB_SYNC_INTERVAL`) and one second after an edit.
 
 `MDHUB_SYNC_TOKEN` is the token only: in `MDHUB_SYNC_TOKENS=pc:abc…` on the server, `pc` is the device name and `abc…` the
 token.
@@ -27,14 +27,20 @@ token.
 For each file MDhub compares the PC version, the server version and the version from the last sync:
 
 - changed on one side — copied to the other;
-- deleted on one side and unchanged on the other — deleted (into `.mdhub_trash` on both sides);
+- deleted on the PC and unchanged on the server — deleted on the server too (into its `.mdhub_trash`);
+- deleted on the server and unchanged on the PC — **MDhub asks first**: a dialog lists the files with «Delete on the PC»
+  (into `.mdhub_trash`), «Keep and restore on the server» and «Later» (the sync icon and its menu keep the reminder).
+  A file moved or renamed on the server is moved on the PC without asking;
 - deleted on one side and edited on the other — the edit is restored;
 - changed on both sides — the PC version keeps the name (and goes to the server), the server version is saved next to it
   as `name.konflikt-DD-MM-YYYY-HHMM.md` on both sides and listed under conflicts in the sync menu;
 - `.kb.json` (titles and order) is merged automatically.
 
 On the first sync identical files are linked, files present on one side only are copied, different ones become
-conflicts. A move is a delete plus a create. Edits made by other programs on disk are detected by content hash.
+conflicts. A move is a delete plus a create. Edits made by other programs on disk are detected by content hash; a file
+saved on the PC while the server version is downloading is never overwritten. If the server project becomes empty
+(for example, the server was reinstalled), sync stops with an error and changes nothing on the PC — unlink the project
+and link it again.
 
 ## What is synced
 
