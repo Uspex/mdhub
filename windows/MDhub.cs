@@ -1,13 +1,14 @@
-// MDhub для Windows — запуск без окна консоли. Собирается app\windows\build.mjs компилятором .NET Framework, который
-// есть в Windows (C# 5, без сторонних библиотек). Вся логика запуска — в app\scripts\ctl.mjs (Node); здесь только то,
-// чего Node не умеет без окна консоли: скрытый запуск, поиск и вывод вперёд окна MDhub, системное окно выбора папки.
+// MDhub for Windows — launching without a console window. Built by app\windows\build.mjs with the .NET Framework
+// compiler that ships with Windows (C# 5, no third-party libraries). All launch logic lives in app\scripts\ctl.mjs (Node);
+// here is only what Node can't do without a console window: hidden launch, finding the MDhub window and bringing it to
+// the front, the system folder picker.
 //
-//   MDhub.exe                 — сервер (если не запущен) и окно MDhub; уже открытое окно выводится вперёд
-//   MDhub.exe <файл.md|папка> — то же и открыть файл: папка подключается проектом, если её ещё нет
-//   MDhub.exe --server        — только сервер (автозапуск при входе в Windows)
-//   MDhub.exe --pick-folder [начальная папка] — окно выбора папки; путь — в stdout (UTF-8), отмена — код 1
-//   MDhub.exe --assoc-changed — сообщить Проводнику, что сменились сопоставления файлов (после установки)
-//   MDhub.exe --spell ru,en-US — проверка орфографии словарями Windows: слова в stdin, неверные — в stdout (Spell.cs)
+//   MDhub.exe                 — the server (if not running) and the MDhub window; an already open window comes to the front
+//   MDhub.exe <file.md|folder> — the same, and open the file: the folder is added as a project if it isn't one yet
+//   MDhub.exe --server        — the server only (autostart at Windows sign-in)
+//   MDhub.exe --pick-folder [start folder] — folder picker; the path goes to stdout (UTF-8), cancel — exit code 1
+//   MDhub.exe --assoc-changed — tell Explorer that file associations changed (after install)
+//   MDhub.exe --spell ru,en-US — spell check with Windows dictionaries: words on stdin, misspelled ones on stdout (Spell.cs)
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -18,10 +19,43 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("MDhub")]
 [assembly: AssemblyProduct("MDhub")]
-[assembly: AssemblyDescription("MDhub — база знаний в md-файлах")]
+[assembly: AssemblyDescription("MDhub — a knowledge base on Markdown files")]
 
 static class Program {
   const string Title = "MDhub";
+  // window texts in the instance language: MDHUB_LANG from the environment (the server passes the editor's language to
+  // the folder picker), otherwise from the instance .env, otherwise English
+  static string lang;
+  static string Lang() {
+    if (lang != null) return lang;
+    string v = Environment.GetEnvironmentVariable("MDHUB_LANG");
+    if (string.IsNullOrEmpty(v)) {
+      string home = TryFindHome();
+      if (home != null) v = EnvValue(Path.Combine(home, ".env"), "MDHUB_LANG");
+    }
+    lang = (v ?? "").Trim().ToLowerInvariant() == "ru" ? "ru" : "en";
+    return lang;
+  }
+  static string L(string en, string ru) { return Lang() == "ru" ? ru : en; }
+
+  /** A value from a .env file: KEY=VALUE, # — comment, quotes optional; null if there is no file or key. */
+  static string EnvValue(string file, string key) {
+    string[] lines;
+    try { lines = File.ReadAllLines(file, Encoding.UTF8); } catch (Exception) { return null; }
+    string found = null;
+    foreach (string raw in lines) {
+      string line = raw.Trim();
+      if (line.StartsWith("export ")) line = line.Substring(7).TrimStart();
+      if (line.Length == 0 || line[0] == '#') continue;
+      int eq = line.IndexOf('=');
+      if (eq <= 0 || line.Substring(0, eq).Trim() != key) continue;
+      string v = line.Substring(eq + 1).Trim();
+      if (v.Length > 1 && (v[0] == '"' || v[0] == '\'') && v[v.Length - 1] == v[0]) v = v.Substring(1, v.Length - 2);
+      else { int c = v.IndexOf(" #"); if (c >= 0) v = v.Substring(0, c).Trim(); }
+      found = v; // the last one wins, as in server\env.mjs
+    }
+    return found;
+  }
 
   [STAThread]
   static int Main(string[] args) {
@@ -45,12 +79,18 @@ static class Program {
     }
   }
 
-  /** Папка экземпляра mdhub (в ней app\scripts\ctl.mjs): exe лежит в <mdhub>\dist\windows. */
+  /** The mdhub instance folder (containing app\scripts\ctl.mjs): the exe lives in <mdhub>\dist\windows. */
   static string FindHome() {
+    string dir = TryFindHome();
+    // the instance .env with the language is not found either — English
+    if (dir == null) throw new Exception("The MDhub folder (app\\scripts\\ctl.mjs) was not found next to the program.");
+    return dir;
+  }
+  static string TryFindHome() {
     string dir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
     for (int i = 0; i < 4 && dir != null; i++, dir = Path.GetDirectoryName(dir))
       if (File.Exists(Path.Combine(dir, @"app\scripts\ctl.mjs"))) return dir;
-    throw new Exception("Не найдена папка MDhub (app\\scripts\\ctl.mjs) рядом с программой.");
+    return null;
   }
 
   static string FindNode() {
@@ -63,31 +103,32 @@ static class Program {
       string p = Path.Combine(root, v == "LOCALAPPDATA" ? @"Programs\nodejs\node.exe" : @"nodejs\node.exe");
       if (File.Exists(p)) return p;
     }
-    throw new Exception("Не найден Node.js (node.exe). Установите Node.js 20 или новее и запустите MDhub снова.");
+    throw new Exception(L("Node.js (node.exe) was not found. Install Node.js 20 or newer and start MDhub again.", "Не найден Node.js (node.exe). Установите Node.js 20 или новее и запустите MDhub снова."));
   }
 
-  /** node app\scripts\ctl.mjs <args> без окна; ошибка — окно с её текстом. */
+  /** node app\scripts\ctl.mjs <args> without a window; on error, a message box with its text. */
   static bool Node(string home, string args) {
     var psi = new ProcessStartInfo(FindNode(), Quote(Path.Combine(home, @"app\scripts\ctl.mjs")) + " " + args) {
       UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = home,
       RedirectStandardOutput = true, RedirectStandardError = true,
       StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
     };
+    psi.EnvironmentVariables["MDHUB_LANG"] = Lang(); // ctl.mjs messages in the same language as these windows
     using (var p = Process.Start(psi)) {
       var err = p.StandardError.ReadToEndAsync();
       string output = p.StandardOutput.ReadToEnd();
       p.WaitForExit();
       if (p.ExitCode == 0) return true;
       string text = (output + "\n" + err.Result).Trim();
-      MessageBox.Show(text.Length > 0 ? text : "MDhub не запустился.", Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+      MessageBox.Show(text.Length > 0 ? text : L("MDhub did not start.", "MDhub не запустился."), Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
       return false;
     }
   }
 
-  /** Аргумент командной строки в кавычках; обратная косая черта перед закрывающей кавычкой удваивается. */
+  /** A quoted command-line argument; a backslash before the closing quote is doubled. */
   static string Quote(string s) { return "\"" + (s.EndsWith("\\") ? s + "\\" : s) + "\""; }
 
-  // ---------- окно MDhub: окно Edge в режиме приложения, заголовок «MDhub» или «<проект> — MDhub» ----------
+  // ---------- MDhub window: an Edge window in app mode, titled "MDhub" or "<project> — MDhub" ----------
   delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr lParam);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
@@ -112,7 +153,7 @@ static class Program {
       if (cls.ToString() != "Chrome_WidgetWin_1") return true;
       var t = new StringBuilder(512); GetWindowText(h, t, 512);
       string s = t.ToString();
-      // у обычного окна браузера в заголовке ещё профиль и «Microsoft Edge» — его не берём
+      // a regular browser window also has the profile and "Microsoft Edge" in its title — skip it
       if (s == Title || s.EndsWith(" — " + Title)) { found = h; return false; }
       return true;
     }, IntPtr.Zero);
@@ -124,7 +165,7 @@ static class Program {
     ForceForeground(h);
   }
 
-  /** Вывести окно вперёд: программа, запущенная не из активного окна, сама этого сделать не может — присоединяемся к его вводу. */
+  /** Bring a window to the front: a program not launched from the active window can't do it on its own, so we attach to its input. */
   static void ForceForeground(IntPtr h) {
     IntPtr fg = GetForegroundWindow();
     uint fgThread = fg == IntPtr.Zero ? 0 : GetWindowThreadProcessId(fg, IntPtr.Zero), me = GetCurrentThreadId();
@@ -133,7 +174,7 @@ static class Program {
     if (attached) AttachThreadInput(me, fgThread, false);
   }
 
-  // ---------- выбор папки: системное окно (IFileOpenDialog с FOS_PICKFOLDERS) ----------
+  // ---------- folder picker: the system dialog (IFileOpenDialog with FOS_PICKFOLDERS) ----------
   [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] class FileOpenDialog { }
   [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
   interface IFileDialog {
@@ -168,8 +209,8 @@ static class Program {
   static extern void SHCreateItemFromParsingName(string path, IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IShellItem item);
 
   static int PickFolder(string start) {
-    // окно выбора открывает сервер, а не пользователь: сами вперёд не выйдем. Невидимое окно-хозяин над окном, где
-    // нажали «Открыть…» (оно сейчас активно), выводится вперёд, и выбор папки встаёт поверх MDhub по центру
+    // the picker is opened by the server, not the user, so it won't come to the front by itself. An invisible owner window
+    // over the window where "Open…" was clicked (it is active now) is brought forward, so the picker appears centered over MDhub
     IntPtr fg = GetForegroundWindow();
     RECT r;
     var owner = new Form { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Opacity = 0, Size = new System.Drawing.Size(1, 1) };
@@ -178,14 +219,14 @@ static class Program {
     ForceForeground(owner.Handle);
     var dlg = (IFileDialog)new FileOpenDialog();
     dlg.SetOptions(0x20 | 0x40 | 0x800); // FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST
-    dlg.SetTitle("MDhub — папка с документами");
-    dlg.SetOkButtonLabel("Подключить");
+    dlg.SetTitle(L("MDhub — documents folder", "MDhub — папка с документами"));
+    dlg.SetOkButtonLabel(L("Connect", "Подключить"));
     if (!string.IsNullOrEmpty(start) && Directory.Exists(start)) {
       try { IShellItem item; SHCreateItemFromParsingName(start, IntPtr.Zero, typeof(IShellItem).GUID, out item); dlg.SetFolder(item); } catch (Exception) { }
     }
     int hr = dlg.Show(owner.Handle);
     owner.Close();
-    if (hr != 0) return 1; // отмена
+    if (hr != 0) return 1; // cancelled
     IShellItem res; dlg.GetResult(out res);
     string path; res.GetDisplayName(0x80058000, out path); // SIGDN_FILESYSPATH
     var outp = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));

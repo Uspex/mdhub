@@ -1,7 +1,7 @@
-// Команды разметки — общие для любого редактора; без DOM (проверяются тестами в Node).
-// Поле f: { value, selectionStart, selectionEnd, replace(start, end, text, selA?, selB?) } — позиции в тексте с «\n».
+// Markup commands — shared by any editor; no DOM (tested in Node).
+// Field f: { value, selectionStart, selectionEnd, replace(start, end, text, selA?, selB?) } — positions in text with «\n».
 import { linkAround, linkMarkup } from './shared/links.js';
-import { inlineSpans } from './mdtable.js';
+import { inlineSpans, tr } from './mdtable.js';
 
 function lineRange(f) {
   const v = f.value, s = f.selectionStart, e = f.selectionEnd;
@@ -14,7 +14,7 @@ function lineRange(f) {
 const MARK = /^(\s*)(?:[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> )?/;
 const LIST = { bullet: /^\s*[-*+] (?!\[[ xX]\] )/, ordered: /^\s*\d+[.)] /, task: /^\s*[-*+] \[[ xX]\] /, quote: /^\s*> / };
 export const commands = {
-  wrap(f, a, b = a, placeholder = 'текст') {
+  wrap(f, a, b = a, placeholder = tr('text')) {
     const v = f.value, s = f.selectionStart, e = f.selectionEnd, sel = v.slice(s, e);
     if (sel.length >= a.length + b.length && sel.startsWith(a) && sel.endsWith(b)) return f.replace(s, e, sel.slice(a.length, sel.length - b.length), 0, sel.length - a.length - b.length);
     if (v.slice(s - a.length, s) === a && v.slice(e, e + b.length) === b) return f.replace(s - a.length, e + b.length, sel, 0, sel.length);
@@ -23,7 +23,7 @@ export const commands = {
   },
   heading(f, n) {
     const { start, end, lines } = lineRange(f);
-    const mark = n ? '#'.repeat(n) + ' ' : ''; // n = 0 — обычный текст: значок заголовка снимается
+    const mark = n ? '#'.repeat(n) + ' ' : ''; // n = 0 — plain text: the heading mark is removed
     const out = lines.map((l) => { const m = l.match(/^(#{1,6})\s+/); const body = m ? l.slice(m[0].length) : l; return m && m[1].length === n ? body : mark + body; }).join('\n');
     lines.length === 1 ? f.replace(start, end, out, out.length) : f.replace(start, end, out, 0, out.length);
   },
@@ -50,18 +50,18 @@ export const commands = {
     f.replace(s, e, pre + body + post, pre.length + (selA ?? body.length), pre.length + (selB ?? selA ?? body.length));
   },
   code(f) {
-    const sel = f.value.slice(f.selectionStart, f.selectionEnd).replace(/\n$/, '');
-    if (sel.includes('\n') || sel === '') commands.block(f, '```\n' + (sel || 'код') + '\n```', 4, 4 + (sel || 'код').length);
-    else commands.wrap(f, '`', '`', 'код');
+    const sel = f.value.slice(f.selectionStart, f.selectionEnd).replace(/\n$/, ''), inner = sel || tr('code');
+    if (sel.includes('\n') || sel === '') commands.block(f, '```\n' + inner + '\n```', 4, 4 + inner.length);
+    else commands.wrap(f, '`', '`', tr('code'));
   },
   hr(f) { commands.block(f, '---'); },
-  /** Снять оформление x = { from, to, open, close } (позиции в f.value): остаётся текст, выделение — на том же тексте. */
+  /** Remove formatting x = { from, to, open, close } (positions in f.value): the text stays, selection on the same text. */
   unwrap(f, x) {
     const inner = f.value.slice(x.from + x.open, x.to - x.close);
     const at = (p) => Math.min(inner.length, Math.max(0, p - x.from - x.open));
     f.replace(x.from, x.to, inner, at(f.selectionStart), at(f.selectionEnd));
   },
-  /** Ссылка из окна «Ссылка»: на место выделения или вместо прежней ссылки from…to. Пустой адрес — остаётся один текст. */
+  /** Link from the «Ссылка» dialog, in place of the selection or of the previous link from…to. Empty address leaves just the text. */
   setLink(f, text, href, from = f.selectionStart, to = f.selectionEnd, tail = '') {
     const out = href ? linkMarkup(text, href, tail) : text;
     f.replace(from, to, out, out.length);
@@ -71,29 +71,30 @@ export const commands = {
     const out = `[${sel}](${href})`;
     f.replace(s, f.selectionEnd, out, out.length);
   },
-  /** Готовая разметка на место курсора: одна строка — в текст, несколько — отдельным блоком. */
+  /** Ready markup at the caret: a single line — inline, several — as a separate block. */
   insert(f, text) {
     if (text.includes('\n')) return commands.block(f, text);
     f.replace(f.selectionStart, f.selectionEnd, text, text.length);
   },
   table(f, cols, rows) {
-    const head = `| ${Array.from({ length: cols }, (_, i) => `Столбец ${i + 1}`).join(' | ')} |`;
+    const name = (i) => tr('Column {n}', { n: i + 1 });
+    const head = `| ${Array.from({ length: cols }, (_, i) => name(i)).join(' | ')} |`;
     const sep = `| ${Array(cols).fill('---').join(' | ')} |`;
     const row = `| ${Array(cols).fill('  ').join(' | ')} |`;
-    commands.block(f, [head, sep, ...Array(rows).fill(row)].join('\n'), 2, 2 + 'Столбец 1'.length);
+    commands.block(f, [head, sep, ...Array(rows).fill(row)].join('\n'), 2, 2 + name(0).length);
   },
 };
 
-// ---------- оформление под курсором: что подсветить на панели ----------
+// ---------- formatting under the caret: what to highlight on the toolbar ----------
 
-/** Значок оформления команды панели: wrap('**') — b, wrap('*') — i, wrap('~~') — s, code — code; иначе null. */
+/** Formatting mark of a toolbar command: wrap('**') — b, wrap('*') — i, wrap('~~') — s, code — code; otherwise null. */
 export const markOf = (name, args = []) => (name === 'code' ? 'code' : name === 'wrap' ? ({ '**': 'b', '*': 'i', '~~': 's' })[args[0]] ?? null : null);
 /**
- * Курсор или выделение s…e внутри оформления from…to. Пустой курсор — строго внутри: на краю (перед открывающими
- * значками или за закрывающими) набранное оформлено не будет, поэтому и кнопка не подсвечивается.
+ * Caret or selection s…e inside formatting from…to. An empty caret must be strictly inside: at the edge (before the
+ * opening marks or after the closing ones) typed text won't be formatted, so the button isn't highlighted either.
  */
 export const covers = (x, s, e) => (s === e ? x.from < s && s < x.to : x.from <= s && e <= x.to);
-/** Оформление строки вокруг курсора или выделения: [{ tag, from, to, open, close }], позиции — в f.value. */
+/** Line formatting around the caret or selection: [{ tag, from, to, open, close }], positions in f.value. */
 export function spansAt(f) {
   const v = f.value, s = f.selectionStart, e = f.selectionEnd, ls = v.lastIndexOf('\n', s - 1) + 1;
   let le = v.indexOf('\n', s);
@@ -101,16 +102,16 @@ export function spansAt(f) {
   if (e > le) return [];
   return inlineSpans(v.slice(ls, le)).map((x) => ({ ...x, from: x.from + ls, to: x.to + ls })).filter((x) => covers(x, s, e));
 }
-/** Списки и цитата, которые кнопка снимет, а не поставит: так начинаются все непустые строки выделения. */
+/** Lists and quote that the button will remove rather than add: all non-empty lines of the selection start this way. */
 export function listKinds(f) {
   const filled = lineRange(f).lines.filter((l) => l.trim() !== '');
   return filled.length ? Object.keys(LIST).filter((k) => filled.every((l) => LIST[k].test(l))) : [];
 }
-/** Всё оформление под курсором для панели: Set из b, i, s, code, link, bullet, ordered, task, quote. */
+/** All formatting under the caret for the toolbar: a Set of b, i, s, code, link, bullet, ordered, task, quote. */
 export function marksAt(f, { lists = true } = {}) {
   return new Set([...spansAt(f).map((x) => (x.tag === 'a' ? 'link' : x.tag)), ...(lists ? listKinds(f) : [])]);
 }
-/** Кнопка оформления, когда курсор уже в нём, снимает его. true — сняли (команду выполнять не надо). */
+/** A formatting button removes the formatting when the caret is already in it. true — removed (don't run the command). */
 export function unwrapActive(f, name, args) {
   const tag = markOf(name, args), x = tag && spansAt(f).find((y) => y.tag === tag);
   if (!x) return false;
@@ -119,8 +120,8 @@ export function unwrapActive(f, name, args) {
 }
 
 /**
- * Что показать в окне «Ссылка»: { from, to, text, href, tail, exists }. Курсор или выделение внутри ссылки — она сама
- * (exists), окно её правит; иначе выделенный текст становится текстом ссылки, а выделенный адрес — адресом.
+ * What to show in the «Ссылка» dialog: { from, to, text, href, tail, exists }. Caret or selection inside a link — that
+ * link (exists), the dialog edits it; otherwise selected text becomes the link text, and a selected address the address.
  */
 export function linkInfo(f) {
   const v = f.value, s = f.selectionStart, e = f.selectionEnd;
@@ -135,8 +136,8 @@ export function linkInfo(f) {
 }
 
 /**
- * Картинки из буфера обмена. Если вместе с картинкой скопирован текст (ячейки Excel, фрагмент Word), вставляется
- * текст — картинок нет.
+ * Images from the clipboard. If text was copied together with the image (Excel cells, a Word fragment), the text is
+ * inserted — no images.
  */
 export function clipboardImages(data) {
   if (!data || data.getData('text/plain').trim()) return [];

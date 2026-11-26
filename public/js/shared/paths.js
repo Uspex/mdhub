@@ -1,10 +1,10 @@
-// Пути внутри проекта: всегда относительные, разделитель «/», корень — пустая строка.
+// Paths inside a project: always relative, «/» separator, the root is an empty string.
 export const dirname = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 export const basename = (p) => p.slice(p.lastIndexOf('/') + 1);
 export const stem = (name) => name.replace(/\.md$/i, '');
 export const join = (...parts) => normalize(parts.filter((x) => x !== '' && x != null).join('/'));
 
-/** Убирает «.», схлопывает «..»; ведущие «..» сохраняются (путь наружу от корня). */
+/** Removes «.», collapses «..»; leading «..» are kept (a path out of the root). */
 export function normalize(p) {
   const out = [];
   for (const seg of p.split('/')) {
@@ -15,7 +15,7 @@ export function normalize(p) {
   return out.join('/');
 }
 
-/** Относительный путь от папки fromDir до target (оба — от корня проекта). */
+/** Relative path from folder fromDir to target (both relative to the project root). */
 export function relative(fromDir, target) {
   const a = normalize(fromDir).split('/').filter(Boolean);
   const b = normalize(target).split('/').filter(Boolean);
@@ -24,5 +24,5 @@ export function relative(fromDir, target) {
   return [...a.slice(i).map(() => '..'), ...b.slice(i)].join('/') || '.';
 }
 
-/** Лежит ли path внутри dir (или равен ему). */
+/** Whether path lies inside dir (or equals it). */
 export const isInside = (path, dir) => dir === '' || path === dir || path.startsWith(dir + '/');

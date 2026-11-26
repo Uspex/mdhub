@@ -49,13 +49,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * MDhub для Android — оболочка над MDhub с сервера: открывает редактор на весь экран, сам ничего не хранит.
- * Новые возможности приходят с сервера, APK переустанавливать не нужно. Адрес сервера вводится при первом запуске и
- * меняется ярлыком «Сменить сервер» (долгое нажатие на значок) или с экрана «Сервер недоступен».
+ * MDhub for Android — a shell over MDhub served by the server: opens the editor full screen and stores nothing itself.
+ * New features come from the server, no need to reinstall the APK. The server address is entered on first launch and
+ * changed via the "Change server" shortcut (long press on the icon) or from the "Server unavailable" screen.
  */
 public class MainActivity extends Activity {
     static final String ACTION_SETUP = "app.mdhub.android.SETUP";
-    // адрес по умолчанию — MDHUB_ANDROID_SERVER из .env при сборке (build.mjs пишет Defaults.java); пусто — поле пустое
+    // default address — MDHUB_ANDROID_SERVER from .env at build time (build.mjs writes Defaults.java); empty — the field is empty
     static final String DEFAULT_SERVER = Defaults.SERVER;
     private static final int REQ_FILE = 1;
     private static final int BG = 0xFF1C1C1C, PANEL = 0xFF222222, LINE = 0xFF3A3A3A, TEXT = 0xFFD4D4D4, DIM = 0xFF8F8F8F,
@@ -95,7 +95,7 @@ public class MainActivity extends Activity {
         root.addView(setupView, new FrameLayout.LayoutParams(-1, -1));
         root.addView(offlineView, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
-        setupBars();                            // после setContentView: до него окна (DecorView) ещё нет
+        setupBars();                            // after setContentView: before it there is no window (DecorView) yet
 
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
@@ -113,17 +113,17 @@ public class MainActivity extends Activity {
         route(intent, true);
     }
 
-    /** Что показать: настройку адреса (первый запуск, ярлык «Сменить сервер») или MDhub. */
+    /** What to show: the address setup (first launch, "Change server" shortcut) or MDhub. */
     private void route(Intent intent, boolean load) {
         boolean setup = intent != null && ACTION_SETUP.equals(intent.getAction());
         if (server == null || setup) showSetup();
         else if (load) open();
     }
 
-    // ---------- окна ----------
+    // ---------- screens ----------
     private void setupBars() {
         if (Build.VERSION.SDK_INT >= 30) {
-            // от края до края: системные полосы и клавиатура — отступами корня (на Android 15+ иначе и не бывает)
+            // edge to edge: system bars and keyboard are handled as root padding (on Android 15+ there is no other way)
             getWindow().setDecorFitsSystemWindows(false);
             WindowInsetsController c = getWindow().getDecorView().getWindowInsetsController();
             if (c != null) c.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
@@ -142,9 +142,9 @@ public class MainActivity extends Activity {
     private View buildSetup() {
         LinearLayout box = column();
         box.addView(title("MDhub"));
-        TextView hint = text("Адрес вашего сервера MDhub — редактора, где лежат проекты.", DIM, 15);
+        TextView hint = text(getString(R.string.setup_hint), DIM, 15);
         box.addView(hint, lp(-1, -2, 0, 14, 0, 18));
-        TextView label = text("Адрес сервера", DIM, 13);
+        TextView label = text(getString(R.string.setup_label), DIM, 13);
         box.addView(label, lp(-1, -2, 0, 0, 0, 6));
         serverInput = new EditText(this);
         serverInput.setSingleLine(true);
@@ -160,17 +160,17 @@ public class MainActivity extends Activity {
         box.addView(serverInput, lp(-1, -2, 0, 0, 0, 0));
         setupError = text("", RED, 14);
         box.addView(setupError, lp(-1, -2, 0, 8, 0, 12));
-        box.addView(button("Подключить", true, v -> saveServer()), lp(-1, dp(46), 0, 0, 0, 0));
+        box.addView(button(getString(R.string.setup_connect), true, v -> saveServer()), lp(-1, dp(46), 0, 0, 0, 0));
         return center(box);
     }
 
     private View buildOffline() {
         LinearLayout box = column();
-        box.addView(title("Сервер недоступен"));
+        box.addView(title(getString(R.string.offline_title)));
         offlineText = text("", DIM, 15);
         box.addView(offlineText, lp(-1, -2, 0, 12, 0, 22));
-        box.addView(button("Повторить", true, v -> open()), lp(-1, dp(46), 0, 0, 0, 10));
-        box.addView(button("Сменить сервер", false, v -> showSetup()), lp(-1, dp(46), 0, 0, 0, 0));
+        box.addView(button(getString(R.string.offline_retry), true, v -> open()), lp(-1, dp(46), 0, 0, 0, 10));
+        box.addView(button(getString(R.string.offline_change), false, v -> showSetup()), lp(-1, dp(46), 0, 0, 0, 0));
         return center(box);
     }
 
@@ -184,21 +184,21 @@ public class MainActivity extends Activity {
 
     private void showOffline(String why) {
         if (setupView.getVisibility() == View.VISIBLE) return;
-        offlineText.setText((server != null ? server + "\n\n" : "") + why + "\nПроверьте интернет или адрес сервера.");
+        offlineText.setText((server != null ? server + "\n\n" : "") + why + "\n" + getString(R.string.offline_check));
         progress.setVisibility(View.GONE);
         offlineView.setVisibility(View.VISIBLE);
     }
 
-    /** Адрес из поля: https обязателен (вход держится только по HTTPS), «site.com» дополняется до https://site.com. */
+    /** Address from the field: https is required (sign-in persists only over HTTPS), "site.com" is expanded to https://site.com. */
     private void saveServer() {
         String s = serverInput.getText().toString().trim();
         if (s.isEmpty()) s = DEFAULT_SERVER;
-        if (s.isEmpty()) { setupError.setText("Введите адрес сервера"); return; }
+        if (s.isEmpty()) { setupError.setText(getString(R.string.err_empty)); return; }
         if (!s.matches("(?i)^[a-z][a-z0-9+.-]*://.*")) s = "https://" + s;
         while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
         Uri u = Uri.parse(s);
-        if (!"https".equalsIgnoreCase(u.getScheme())) { setupError.setText("Нужен адрес с https://"); return; }
-        if (u.getHost() == null || !u.getHost().contains(".")) { setupError.setText("Не похоже на адрес сервера"); return; }
+        if (!"https".equalsIgnoreCase(u.getScheme())) { setupError.setText(getString(R.string.err_https)); return; }
+        if (u.getHost() == null || !u.getHost().contains(".")) { setupError.setText(getString(R.string.err_host)); return; }
         server = "https://" + u.getHost().toLowerCase() + (u.getPort() > 0 ? ":" + u.getPort() : "");
         prefs().edit().putString("server", server).apply();
         setupView.setVisibility(View.GONE);
@@ -217,16 +217,16 @@ public class MainActivity extends Activity {
     private void configureWeb() {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);           // MDhub хранит вкладки и настройки в localStorage
+        s.setDomStorageEnabled(true);           // MDhub keeps tabs and settings in localStorage
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        s.setSupportMultipleWindows(true);      // window.open (внешние ссылки) → onCreateWindow → браузер телефона
+        s.setSupportMultipleWindows(true);      // window.open (external links) → onCreateWindow → the phone's browser
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setTextZoom(100);
         s.setUserAgentString(s.getUserAgentString() + " MDhubApp/" + versionName());
         CookieManager cm = CookieManager.getInstance();
-        cm.setAcceptCookie(true);               // сессия MDhub — cookie на 30 дней, переживает перезапуск
+        cm.setAcceptCookie(true);               // MDhub session — a 30-day cookie, survives restarts
         cm.setAcceptThirdPartyCookies(web, false);
 
         web.setWebViewClient(new WebViewClient() {
@@ -242,18 +242,18 @@ public class MainActivity extends Activity {
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
-                if (req.isForMainFrame()) showOffline("Нет связи: " + err.getDescription());
+                if (req.isForMainFrame()) showOffline(getString(R.string.err_network, err.getDescription()));
             }
 
             @Override
             public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse resp) {
-                if (req.isForMainFrame() && resp.getStatusCode() >= 500) showOffline("Сервер ответил " + resp.getStatusCode() + ".");
+                if (req.isForMainFrame() && resp.getStatusCode() >= 500) showOffline(getString(R.string.err_status, resp.getStatusCode()));
             }
 
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-                handler.cancel();                   // сертификат не прошёл проверку — никаких исключений
-                showOffline("Сертификат сервера не прошёл проверку.");
+                handler.cancel();                   // certificate failed validation — no exceptions
+                showOffline(getString(R.string.err_cert));
             }
         });
 
@@ -266,7 +266,7 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean onCreateWindow(WebView view, boolean dialog, boolean gesture, Message msg) {
-                // новое окно (window.open, target=_blank): адрес ловим временным WebView и открываем в браузере телефона
+                // new window (window.open, target=_blank): catch the URL with a temporary WebView and open it in the phone's browser
                 WebView tmp = new WebView(MainActivity.this);
                 tmp.setWebViewClient(new WebViewClient() {
                     @Override
@@ -288,7 +288,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Ссылка внутри MDhub — в приложении; на другой сайт, почту, телефон — наружу. */
+    /** A link within MDhub stays in the app; another site, email, phone number — goes outside. */
     private boolean openOutside(Uri url) {
         String scheme = url.getScheme() == null ? "" : url.getScheme().toLowerCase();
         Uri home = server != null ? Uri.parse(server) : null;
@@ -302,17 +302,17 @@ public class MainActivity extends Activity {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE));
         } catch (Exception e) {
-            Toast.makeText(this, "Нечем открыть: " + url, Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, getString(R.string.no_app, url), Toast.LENGTH_SHORT).show();
         }
     }
 
-    // ---------- картинки: выбор файла и снимок с камеры ----------
+    // ---------- images: file picker and camera photo ----------
     private boolean chooseFiles(ValueCallback<Uri[]> cb, WebChromeClient.FileChooserParams params) {
         if (fileCallback != null) fileCallback.onReceiveValue(null);
         fileCallback = cb;
         Intent pick = params.createIntent();
         if (params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        Intent chooser = Intent.createChooser(pick, "Картинка");
+        Intent chooser = Intent.createChooser(pick, getString(R.string.pick_image));
         boolean images = false;
         for (String t : params.getAcceptTypes()) if (t.isEmpty() || t.startsWith("image")) images = true;
         captureUri = null;
@@ -344,9 +344,9 @@ public class MainActivity extends Activity {
             } else if (data != null && data.getData() != null) {
                 uris.add(data.getData());
             } else if (captureUri != null && CaptureProvider.fileOf(this, captureUri).length() > 0) {
-                uris.add(captureUri);           // снимок с камеры: камера записала его по нашему адресу
+                uris.add(captureUri);           // camera photo: the camera wrote it to our URI
             }
-            // камера со своим «результатом» вернёт наш же адрес в clipData — пустой снимок не отправляем
+            // a camera with its own "result" returns our URI in clipData — don't send an empty photo
             uris.removeIf(u -> u == null || (u.equals(captureUri) && CaptureProvider.fileOf(this, captureUri).length() == 0));
             if (!uris.isEmpty()) out = uris.toArray(new Uri[0]);
         }
@@ -354,10 +354,10 @@ public class MainActivity extends Activity {
         fileCallback = null;
     }
 
-    // ---------- «Назад» ----------
+    // ---------- "Back" ----------
     /**
-     * Сначала MDhub: открыто окно или меню — закрыть (Esc); на узком экране открыт документ — показать структуру.
-     * Дальше — история WebView, а на первом экране — выход по второму нажатию.
+     * MDhub first: a dialog or menu is open — close it (Esc); on a narrow screen with a document open — show the tree.
+     * Then the WebView history, and on the first screen — exit on the second press.
      */
     private void handleBack() {
         if (setupView.getVisibility() == View.VISIBLE && server != null) { setupView.setVisibility(View.GONE); return; }
@@ -377,13 +377,13 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         if (now - lastBack < 2000) { finish(); return; }
         lastBack = now;
-        Toast.makeText(this, "Нажмите «Назад» ещё раз, чтобы выйти", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, getString(R.string.back_again), Toast.LENGTH_SHORT).show();
     }
 
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        handleBack();                           // Android до 13; на 13+ — OnBackInvokedCallback
+        handleBack();                           // Android before 13; on 13+ — OnBackInvokedCallback
     }
 
     @Override
@@ -392,11 +392,11 @@ public class MainActivity extends Activity {
         return super.onKeyDown(code, e);
     }
 
-    // ---------- жизненный цикл ----------
+    // ---------- lifecycle ----------
     @Override
     protected void onPause() {
         super.onPause();
-        CookieManager.getInstance().flush();    // сессия — на диск, чтобы пережить выгрузку приложения
+        CookieManager.getInstance().flush();    // session to disk, so it survives the app being unloaded
         web.onPause();
     }
 
@@ -418,7 +418,7 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    // ---------- мелочи ----------
+    // ---------- helpers ----------
     private SharedPreferences prefs() { return getSharedPreferences("mdhub", Context.MODE_PRIVATE); }
 
     private String versionName() {

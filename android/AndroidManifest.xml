@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- MDhub для Android: оболочка WebView над MDhub с сервера. Номер версии подставляет build.mjs (из git). -->
+<!-- MDhub for Android: a WebView shell over MDhub served by the server. build.mjs fills in the version number (from git). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.mdhub.android">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -26,7 +26,7 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- снимок с камеры для «Картинки»: камера пишет в кеш приложения через этот провайдер -->
+        <!-- camera photo for "Image": the camera writes into the app cache through this provider -->
         <provider
             android:name=".CaptureProvider"
             android:authorities="app.mdhub.android.capture"

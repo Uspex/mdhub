@@ -1,7 +1,7 @@
-// Сервер mdhub: статика клиента и файловый API. Только Node, без внешних пакетов.
-// Слушает 127.0.0.1; изменяющие запросы принимает только со своей страницы.
-// Настройки экземпляра — из .env (server/env.mjs): режим local (ПК, без входа) или server (VPS: вход по паролю,
-// API синхронизации для устройств). ПК с MDHUB_SYNC_URL синхронизирует привязанные проекты с сервером.
+// mdhub server: client static files and the file API. Node only, no external packages.
+// Listens on 127.0.0.1; accepts modifying requests only from its own page.
+// Instance settings come from .env (server/env.mjs): mode local (the PC, no login) or server (VPS: password login,
+// sync API for devices). A PC with MDHUB_SYNC_URL syncs its linked projects with the server.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,22 +10,27 @@ import { fileURLToPath } from 'node:url';
 import * as store from './store.mjs';
 import { HubError } from './store.mjs';
 import { slugify, uniqueSlug } from '../public/js/shared/slug.js';
-import { loadSettings, HOME } from './env.mjs';
+import { loadSettings, setEnvValue, HOME } from './env.mjs';
+import { LANGS } from '../public/js/shared/i18n.js';
 import { createAuth } from './auth.mjs';
 import { createSyncServer, createSyncClient } from './sync.mjs';
 import { versionInfo } from './version.mjs';
 import { createDesktop } from './desktop.mjs';
+import { tr, trSrv, setDefaultLang } from './i18n.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); // код: mdhub\app
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); // code: mdhub\app
 const PUBLIC = path.join(ROOT, 'public');
 let settings;
 try { settings = loadSettings(); } catch (e) { console.error(e.message); process.exit(1); }
-// версия (server/version.mjs): на ПК — из git на лету (новый коммит виден без перезапуска), на VPS — app/version.json
+// logs, console and replies to requests without X-MDHub-Lang (devices) — in the instance language (MDHUB_LANG)
+setDefaultLang(settings.lang);
+// version (server/version.mjs): on the PC — from git on the fly (a new commit shows up without a restart), on the VPS —
+// app/version.json
 const self = () => versionInfo(ROOT);
-// сборка, с которой процесс запущен: по ней обновлялка на VPS узнаёт, что поднялся новый сервер, а не старый процесс,
-// читающий уже подменённые файлы
+// build the process was started with: the VPS updater uses it to tell that the new server is up, rather than the old
+// process reading already-replaced files
 const BOOT = versionInfo(ROOT, { fresh: true }).build;
-// код поставлен клоном git (deploy/install.sh) — значит, обновляется из git обновлялкой deploy/update.mjs
+// code installed as a git clone (deploy/install.sh) — so it is updated from git by the updater deploy/update.mjs
 const GIT_INSTALL = fs.existsSync(path.join(ROOT, '.git'));
 const PORT = settings.port;
 const REGISTRY = settings.registry;
@@ -34,7 +39,7 @@ const SERVER = settings.mode === 'server';
 const auth = SERVER ? createAuth(settings) : null;
 const log = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
 
-// ---------- реестр проектов ----------
+// ---------- project registry ----------
 function loadProjects() {
   try { return JSON.parse(fs.readFileSync(REGISTRY, 'utf8')).projects ?? []; } catch { return []; }
 }
@@ -44,83 +49,94 @@ function saveProjects(projects) {
 }
 function projectRoot(id) {
   const p = loadProjects().find((x) => x.id === id);
-  if (!p) throw new HubError(404, `Проект не найден: ${id}`);
-  if (!fs.existsSync(p.root)) throw new HubError(404, `Папка проекта недоступна: ${p.root}`);
+  if (!p) throw new HubError(404, 'Project not found: {id}', undefined, { id });
+  if (!fs.existsSync(p.root)) throw new HubError(404, 'The project folder is unavailable: {path}', undefined, { path: p.root });
   return p.root;
 }
 function addProject({ title, root, create }) {
   title = String(title ?? '').trim();
   root = String(root ?? '').trim();
-  if (!title) throw new HubError(400, 'Введите название проекта.');
-  if (!path.isAbsolute(root)) throw new HubError(400, 'Укажите полный путь к папке, например C:\\project\\Game\\MyGame\\docs.');
+  if (!title) throw new HubError(400, 'Enter a project name.');
+  if (!path.isAbsolute(root)) throw new HubError(400, 'Enter the full path to the folder, for example D:\\Docs\\MyProject.');
   root = path.resolve(root);
   if (!fs.existsSync(root)) {
-    if (!create) throw new HubError(404, `Папки нет: ${root}`, { missing: true });
+    if (!create) throw new HubError(404, 'Folder not found: {path}', { missing: true }, { path: root });
     fs.mkdirSync(root, { recursive: true });
-  } else if (!fs.statSync(root).isDirectory()) throw new HubError(400, 'Это файл, а не папка.');
+  } else if (!fs.statSync(root).isDirectory()) throw new HubError(400, 'This is a file, not a folder.');
   const projects = loadProjects();
-  if (projects.some((p) => p.root.toLowerCase() === root.toLowerCase())) throw new HubError(409, 'Эта папка уже подключена.');
+  if (projects.some((p) => p.root.toLowerCase() === root.toLowerCase())) throw new HubError(409, 'This folder is already connected.');
   const id = uniqueSlug(slugify(title), (s) => projects.some((p) => p.id === s));
   projects.push({ id, title, root });
   saveProjects(projects);
   return { id, title, root };
 }
 
-// окно MDhub для Windows (локальный режим): .md из Проводника, выбор папки системным окном (server/desktop.mjs)
+// MDhub window for Windows (local mode): .md from Explorer, folder picking via the system dialog (server/desktop.mjs)
 const desktop = createDesktop({ settings, loadProjects, addProject, home: HOME });
 
 function setRemote(id, remote) {
   const projects = loadProjects();
   const p = projects.find((x) => x.id === id);
-  if (!p) throw new HubError(404, 'Проект не найден.');
+  if (!p) throw new HubError(404, 'Project not found.');
   if (remote) p.sync = String(remote); else delete p.sync;
   saveProjects(projects);
 }
 
-// без входа из API доступна только версия (её показывает страница входа)
+// without login only the version is available from the API (the login page shows it)
 const PUBLIC_API = new Set(['GET /api/config']);
 
 function updateState() {
   let st = null;
-  try { st = JSON.parse(fs.readFileSync(path.join(settings.data, 'update.json'), 'utf8')); } catch { /* ещё не проверялось */ }
+  try { st = JSON.parse(fs.readFileSync(path.join(settings.data, 'update.json'), 'utf8')); } catch { /* not checked yet */ }
   return { server: SERVER, configured: SERVER && GIT_INSTALL, requested: fs.existsSync(path.join(settings.data, 'update-request')), ...self(), state: st };
 }
 
-// ---------- синхронизация ----------
+// ---------- sync ----------
 const syncServer = SERVER ? createSyncServer({ projects: loadProjects, projectRoot, self }) : {};
 const sync = createSyncClient(settings, { projects: loadProjects, setRemote, log, self });
 const touched = (fn) => (q, b) => { const r = fn(q, b); sync.soon(b.project); return r; };
 
 // ---------- API ----------
 const routes = {
-  'GET /api/config': () => ({ name: 'mdhub', ...self(), boot: BOOT, port: PORT, mode: settings.mode, sync: sync.enabled, pickFolder: desktop.pickFolder(), spell: desktop.spell() }),
+  'GET /api/config': () => ({ name: 'mdhub', ...self(), boot: BOOT, port: PORT, mode: settings.mode, sync: sync.enabled, pickFolder: desktop.pickFolder(), spell: desktop.spell(), lang: settings.lang, langSet: settings.langSet }),
+  // the language chosen in the editor (first start, Settings) → MDHUB_LANG in .env: logs, mdhub.cmd and MDhub.exe follow it.
+  // Only on a PC (local); on a server the installer manages MDHUB_LANG.
+  'POST /api/lang': (q, b) => {
+    const lang = String(b.lang ?? '');
+    if (!LANGS.includes(lang)) throw new HubError(400, 'Unknown language: {lang}', undefined, { lang });
+    if (SERVER) return { saved: false };
+    if (lang !== settings.lang || !settings.langSet) setEnvValue(settings.file, 'MDHUB_LANG', lang);
+    settings.lang = lang; settings.langSet = true; setDefaultLang(lang);
+    return { saved: true };
+  },
   ...desktop.routes,
-  // обновления на VPS: состояние пишет deploy/update.mjs, «Проверить» оставляет ему файл-просьбу (cron подхватит за минуту)
+  // VPS updates: the state is written by deploy/update.mjs; «Проверить» ("Check") leaves it a request file (cron picks it
+// up within a minute)
   'GET /api/update': () => updateState(),
   'POST /api/update/check': () => {
-    if (!SERVER) throw new HubError(400, 'Обновление из git — только у MDhub на сервере.');
+    if (!SERVER) throw new HubError(400, 'Updating from git is only for MDhub on a server.');
     fs.mkdirSync(settings.data, { recursive: true });
     fs.writeFileSync(path.join(settings.data, 'update-request'), new Date().toISOString());
     return updateState();
   },
   'POST /api/logout': () => ({}),
-  'GET /api/sync/status': () => sync.status(),
-  'GET /api/sync/remotes': () => sync.remotes(),
-  'POST /api/sync/link': (q, b) => { projectRoot(b.project); sync.link(b.project, b.remote); return sync.status(); },
-  'POST /api/sync/now': async (q, b) => { await sync.run(b.project); return sync.status(); },
-  'POST /api/sync/dismiss': (q, b) => { sync.dismiss(b.project, b.path); return sync.status(); },
+  'GET /api/sync/status': (q, b, req) => sync.status(req),
+  'GET /api/sync/remotes': (q, b, req) => sync.remotes(req),
+  'POST /api/sync/link': (q, b, req) => { projectRoot(b.project); sync.link(b.project, b.remote); return sync.status(req); },
+  'POST /api/sync/now': async (q, b, req) => { await sync.run(b.project); return sync.status(req); },
+  'POST /api/sync/dismiss': (q, b, req) => { sync.dismiss(b.project, b.path); return sync.status(req); },
   'GET /api/projects': () => ({ projects: loadProjects().map((p) => ({ ...p, available: fs.existsSync(p.root) })) }),
   'POST /api/projects': (q, b) => addProject(b),
   'POST /api/projects/rename': (q, b) => {
     const projects = loadProjects();
     const p = projects.find((x) => x.id === b.id);
-    if (!p) throw new HubError(404, 'Проект не найден.');
-    if (!String(b.title ?? '').trim()) throw new HubError(400, 'Введите название проекта.');
+    if (!p) throw new HubError(404, 'Project not found.');
+    if (!String(b.title ?? '').trim()) throw new HubError(400, 'Enter a project name.');
     p.title = String(b.title).trim();
     saveProjects(projects);
     return p;
   },
-  // убирает проект только из списка; файлы остаются на диске
+  // removes the project from the list only; the files stay on disk
   'POST /api/projects/remove': (q, b) => { saveProjects(loadProjects().filter((p) => p.id !== b.id)); return {}; },
   'GET /api/tree': (q) => store.tree(projectRoot(q.project), { all: q.all === '1' }),
   'GET /api/file': (q) => store.readDoc(projectRoot(q.project), q.path),
@@ -133,9 +149,9 @@ const routes = {
   'POST /api/order': touched((q, b) => { store.setOrder(projectRoot(b.project), b.dir ?? '', b.order); return {}; }),
   'POST /api/move': touched((q, b) => store.move(projectRoot(b.project), b.from, b.toDir ?? '', { slug: b.slug, order: b.order })),
   'POST /api/delete': touched((q, b) => store.remove(projectRoot(b.project), b.path)),
-  // картинка в папку img рядом с документом; data — содержимое файла в base64
+  // image into the img folder next to the document; data — file contents in base64
   'POST /api/image': touched((q, b) => store.saveImage(projectRoot(b.project), b.doc, b.name, Buffer.from(String(b.data ?? ''), 'base64'))),
-  // вкладка картинки, «Заменить»: другое содержимое под тем же именем
+  // image tab, «Заменить» ("Replace"): different contents under the same name
   'POST /api/image/replace': touched((q, b) => store.replaceImage(projectRoot(b.project), b.path, Buffer.from(String(b.data ?? ''), 'base64'))),
   'POST /api/server/stop': () => { setTimeout(() => process.exit(0), 100); return {}; },
 };
@@ -146,9 +162,9 @@ const MIME = {
   '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
 };
 const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
-// ---------- внешние библиотеки редактора ----------
-// Раздаются из node_modules как есть, без сборки: страница получает карту импортов «имя пакета → файл».
-// В карту попадают только пакеты из package-lock.json; нет node_modules — карты нет, клиент берёт простое поле.
+// ---------- editor libraries ----------
+// Served from node_modules as is, without a build: the page gets an import map "package name → file".
+// Only packages from package-lock.json go into the map; no node_modules — no map, the client falls back to a plain field.
 const NODE_MODULES = path.join(ROOT, 'node_modules');
 function vendorImports() {
   try {
@@ -171,7 +187,7 @@ const IMPORTMAP = Object.keys(VENDOR).length ? JSON.stringify({ imports: VENDOR 
 const IMPORTMAP_HASH = IMPORTMAP ? ` 'sha256-${crypto.createHash('sha256').update(IMPORTMAP).digest('base64')}'` : '';
 const indexHtml = () => fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8').replace('<!--importmap-->', IMPORTMAP ? `<script type="importmap">${IMPORTMAP}</script>` : '');
 
-// страница говорит только со своим сервером: сторонний код в браузере ничего не отправит наружу
+// the page talks only to its own server: third-party code in the browser cannot send anything out
 const CSP = `default-src 'self'; script-src 'self'${IMPORTMAP_HASH}; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 
 function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
@@ -186,84 +202,89 @@ function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
-    req.on('data', (c) => { size += c.length; if (size > 25 * 1024 * 1024) { reject(new HubError(413, 'Слишком большой запрос.')); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(new HubError(400, 'Некорректный JSON.')); } });
+    req.on('data', (c) => { size += c.length; if (size > 25 * 1024 * 1024) { reject(new HubError(413, 'The request is too large.')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(new HubError(400, 'Invalid JSON.')); } });
     req.on('error', reject);
   });
 }
-function serveFile(res, abs, base) {
-  if (!abs.startsWith(base + path.sep) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) return send(res, 404, 'Не найдено', 'text/plain; charset=utf-8');
+function serveFile(req, res, abs, base) {
+  if (!abs.startsWith(base + path.sep) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) return send(res, 404, tr(req, 'Not found'), 'text/plain; charset=utf-8');
   send(res, 200, fs.readFileSync(abs), MIME[path.extname(abs).toLowerCase()] ?? 'application/octet-stream');
 }
 
 const server = http.createServer(async (req, res) => {
   try {
-    if (!HOSTS.has(req.headers.host ?? '')) return send(res, 403, { error: 'Недопустимый адрес.' });
+    if (!HOSTS.has(req.headers.host ?? '')) return send(res, 403, { error: tr(req, 'Invalid address.') });
     const url = new URL(req.url, `http://${req.headers.host}`);
     const key = `${req.method} ${url.pathname}`;
-    // API синхронизации для устройств (только сервер): токен из .env вместо входа и cookie
+    // sync API for devices (server only): a token from .env instead of login and cookie
     if (url.pathname.startsWith('/sync/')) {
       const handler = syncServer[key];
-      if (!SERVER || !handler) return send(res, 404, { error: 'Нет такого метода.' });
-      if (!auth.device(req)) return send(res, 401, { error: 'Нужен токен устройства.' });
+      if (!SERVER || !handler) return send(res, 404, { error: tr(req, 'No such method.') });
+      if (!auth.device(req)) return send(res, 401, { error: tr(req, 'A device token is required.') });
       const body = req.method === 'GET' ? {} : await readBody(req);
-      return send(res, 200, (await handler(Object.fromEntries(url.searchParams), body)) ?? {});
+      return send(res, 200, (await handler(Object.fromEntries(url.searchParams), body, req)) ?? {});
     }
     const authed = !SERVER || auth.valid(req);
     if (url.pathname.startsWith('/api/')) {
       const handler = key === 'POST /api/login' ? true : routes[key];
-      if (!handler) return send(res, 404, { error: 'Нет такого метода.' });
+      if (!handler) return send(res, 404, { error: tr(req, 'No such method.') });
       if (req.method !== 'GET') {
         const origin = req.headers.origin;
-        if (origin && !HOSTS.has(origin.replace(/^https?:\/\//, ''))) return send(res, 403, { error: 'Запрос с чужой страницы.' });
-        if (req.headers['x-mdhub'] !== '1') return send(res, 403, { error: 'Нет служебного заголовка.' });
+        if (origin && !HOSTS.has(origin.replace(/^https?:\/\//, ''))) return send(res, 403, { error: tr(req, 'Request from a foreign page.') });
+        if (req.headers['x-mdhub'] !== '1') return send(res, 403, { error: tr(req, 'The service header is missing.') });
       }
       if (key === 'POST /api/login') {
         if (!SERVER) return send(res, 200, {});
         const r = auth.login(req, (await readBody(req)).password);
-        if (r.ok) { log('вход выполнен'); return send(res, 200, {}, undefined, { 'Set-Cookie': r.cookie }); }
-        log(`неверный пароль${r.wait ? `, пауза ${r.wait} с` : ''}`);
-        return send(res, r.wait ? 429 : 401, { error: r.wait ? `Слишком много попыток. Подождите ${r.wait} с.` : 'Неверный пароль.', wait: r.wait });
+        if (r.ok) { log(trSrv('login succeeded')); return send(res, 200, {}, undefined, { 'Set-Cookie': r.cookie }); }
+        log(r.wait ? trSrv('wrong password, pause {wait} s', { wait: r.wait }) : trSrv('wrong password'));
+        return send(res, r.wait ? 429 : 401, { error: r.wait ? tr(req, 'Too many attempts. Wait {wait} s.', { wait: r.wait }) : tr(req, 'Wrong password.'), wait: r.wait });
       }
       if (key === 'POST /api/logout' && SERVER) return send(res, 200, {}, undefined, { 'Set-Cookie': auth.clear() });
-      if (!authed && !PUBLIC_API.has(key)) return send(res, 401, { error: 'Нужен вход.', login: true });
+      if (!authed && !PUBLIC_API.has(key)) return send(res, 401, { error: tr(req, 'Login required.'), login: true });
       const body = req.method === 'GET' ? {} : await readBody(req);
-      const out = (await handler(Object.fromEntries(url.searchParams), body)) ?? {};
+      const out = (await handler(Object.fromEntries(url.searchParams), body, req)) ?? {};
       return send(res, 200, key === 'GET /api/config' ? { ...out, authed } : out);
     }
-    if (req.method !== 'GET') return send(res, 405, 'Метод не поддерживается', 'text/plain; charset=utf-8');
-    // вход: на сервере без входа — страница входа, иначе входить незачем
-    if (url.pathname === '/login') return SERVER && !authed ? serveFile(res, path.join(PUBLIC, 'login.html'), PUBLIC) : send(res, 302, '', 'text/plain', { Location: '/' });
-    // без входа на «/» — страница входа; файлов проектов без входа не отдаём
+    if (req.method !== 'GET') return send(res, 405, tr(req, 'Method not supported'), 'text/plain; charset=utf-8');
+    // login: on the server without login — the login page; otherwise there is no need to log in
+    if (url.pathname === '/login') return SERVER && !authed ? serveFile(req, res, path.join(PUBLIC, 'login.html'), PUBLIC) : send(res, 302, '', 'text/plain', { Location: '/' });
+    // without login, "/" gives the login page; project files are not served without login
     if (!authed && (url.pathname === '/' || url.pathname === '/index.html')) return send(res, 302, '', 'text/plain', { Location: '/login' });
-    if (!authed && url.pathname.startsWith('/files/')) return send(res, 401, 'Нужен вход', 'text/plain; charset=utf-8');
-    // картинки проекта: /files/<проект>/<путь>
+    if (!authed && url.pathname.startsWith('/files/')) return send(res, 401, tr(req, 'Login required'), 'text/plain; charset=utf-8');
+    // project images: /files/<project>/<path>
     if (url.pathname.startsWith('/files/')) {
       const [, , id, ...rest] = decodeURIComponent(url.pathname).split('/');
       const rel = rest.join('/');
-      if (!IMAGES.has(path.extname(rel).toLowerCase())) return send(res, 403, 'Только изображения', 'text/plain; charset=utf-8');
+      if (!IMAGES.has(path.extname(rel).toLowerCase())) return send(res, 403, tr(req, 'Images only'), 'text/plain; charset=utf-8');
       const root = projectRoot(id);
-      return serveFile(res, store.resolveIn(root, rel), root);
+      return serveFile(req, res, store.resolveIn(root, rel), root);
     }
     if (url.pathname === '/' || url.pathname === '/index.html') return send(res, 200, indexHtml(), MIME['.html']);
     const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
-    // библиотеки редактора: только .js и только пакеты из карты импортов
+    // editor libraries: only .js and only packages from the import map
     if (rel.startsWith('vendor/')) {
       const file = rel.slice('vendor/'.length);
       const known = Object.keys(VENDOR).some((name) => file.startsWith(name + '/'));
-      if (!known || !file.endsWith('.js')) return send(res, 404, 'Не найдено', 'text/plain; charset=utf-8');
-      return serveFile(res, path.join(NODE_MODULES, ...file.split('/')), NODE_MODULES);
+      if (!known || !file.endsWith('.js')) return send(res, 404, tr(req, 'Not found'), 'text/plain; charset=utf-8');
+      return serveFile(req, res, path.join(NODE_MODULES, ...file.split('/')), NODE_MODULES);
     }
-    return serveFile(res, path.join(PUBLIC, ...rel.split('/')), PUBLIC);
+    return serveFile(req, res, path.join(PUBLIC, ...rel.split('/')), PUBLIC);
   } catch (e) {
-    if (e instanceof HubError) return send(res, e.status, { error: e.message, ...e.extra });
+    if (e instanceof HubError) return send(res, e.status, { error: tr(req, e.message, e.params), ...e.extra });
     console.error(new Date().toISOString(), req.method, req.url, e);
-    send(res, 500, { error: `Внутренняя ошибка: ${e.message}` });
+    send(res, 500, { error: tr(req, 'Internal error: {error}', { error: e.message }) });
   }
 });
 
-server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `Порт ${PORT} занят.` : e); process.exit(1); });
+server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? trSrv('Port {port} is busy.', { port: PORT }) : e); process.exit(1); });
 server.listen(PORT, settings.listen, () => {
-  log(`mdhub: http://${settings.listen}:${PORT}/ · режим ${settings.mode}${settings.exists ? ` · настройки ${settings.file}` : ''}${sync.enabled ? ` · синхронизация с ${settings.syncUrl} раз в ${settings.syncInterval} с` : ''}`);
+  log([
+    `mdhub: http://${settings.listen}:${PORT}/`,
+    trSrv('mode {mode}', { mode: settings.mode }),
+    settings.exists && trSrv('settings {file}', { file: settings.file }),
+    sync.enabled && trSrv('sync with {url} every {n} s', { url: settings.syncUrl, n: settings.syncInterval }),
+  ].filter(Boolean).join(' · '));
   sync.start();
 });

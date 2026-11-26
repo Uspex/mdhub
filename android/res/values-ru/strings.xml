@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Russian; English (default) — values/strings.xml. -->
+<resources>
+    <string name="app_name">MDhub</string>
+    <string name="shortcut_server">Сменить сервер</string>
+    <string name="setup_hint">Адрес вашего сервера MDhub — редактора, где лежат проекты.</string>
+    <string name="setup_label">Адрес сервера</string>
+    <string name="setup_connect">Подключить</string>
+    <string name="offline_title">Сервер недоступен</string>
+    <string name="offline_retry">Повторить</string>
+    <string name="offline_change">Сменить сервер</string>
+    <string name="offline_check">Проверьте интернет или адрес сервера.</string>
+    <string name="err_empty">Введите адрес сервера</string>
+    <string name="err_https">Нужен адрес с https://</string>
+    <string name="err_host">Не похоже на адрес сервера</string>
+    <string name="err_network">Нет связи: %1$s</string>
+    <string name="err_status">Сервер ответил %1$d.</string>
+    <string name="err_cert">Сертификат сервера не прошёл проверку.</string>
+    <string name="no_app">Нечем открыть: %1$s</string>
+    <string name="pick_image">Картинка</string>
+    <string name="back_again">Нажмите «Назад» ещё раз, чтобы выйти</string>
+</resources>

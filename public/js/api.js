@@ -1,12 +1,13 @@
-// Обращения к серверу mdhub.
+// Requests to the mdhub server. Every request carries the interface language (X-MDHub-Lang) — server messages come back in it.
+import { t, lang } from './i18n.js';
 
 async function call(method, url, body) {
-  const headers = method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-MDHub': '1' };
+  const headers = method === 'GET' ? { 'X-MDHub-Lang': lang } : { 'Content-Type': 'application/json', 'X-MDHub': '1', 'X-MDHub-Lang': lang };
   const res = await fetch(url, { method, headers, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) });
   const data = await res.json().catch(() => ({}));
-  // сессия на сервере кончилась (режим server) — на страницу входа
+  // the server session expired (server mode) — go to the login page
   if (res.status === 401 && data.login) { location.replace('/login'); await new Promise(() => {}); }
-  if (!res.ok) throw Object.assign(new Error(data.error || `Ошибка ${res.status}`), { status: res.status, data });
+  if (!res.ok) throw Object.assign(new Error(data.error || t('Error {status}', { status: res.status })), { status: res.status, data });
   return data;
 }
 const qs = (o) => new URLSearchParams(o).toString();
@@ -28,7 +29,8 @@ const real = {
   image: (project, doc, name, data) => call('POST', '/api/image', { project, doc, name, data }),
   replaceImage: (project, path, data) => call('POST', '/api/image/replace', { project, path, data }),
   config: () => call('GET', '/api/config'),
-  // окно MDhub для Windows (локально): выбор папки системным окном, файлы, переданные окну из Проводника
+  setServerLang: (lang) => call('POST', '/api/lang', { lang }),
+  // MDhub window for Windows (local): folder picker via the system dialog, files passed to the window from Explorer
   pickFolder: () => call('POST', '/api/pick-folder'),
   inbox: () => call('GET', '/api/inbox'),
   windowState: (maximized) => fetch('/api/window-state', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-MDHub': '1' }, body: JSON.stringify({ maximized }) }),

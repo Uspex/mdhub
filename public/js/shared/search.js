@@ -1,16 +1,16 @@
-// Поиск по тексту проекта (задача 23): без учёта регистра, «ё» = «е». Общий для сервера (store.search) и демо (в памяти).
+// Project text search (task 23): case-insensitive, «ё» = «е». Shared by the server (store.search) and the demo (in memory).
 
-/** Строка для сравнения: нижний регистр, «ё» → «е». Длина та же, что у исходной, — позиции совпадают. */
+/** String for comparison: lower case, «ё» → «е». Same length as the source, so positions match. */
 export function fold(s) {
   s = String(s);
   let low = s.toLowerCase();
-  // редкие буквы меняют длину в нижнем регистре («İ») — тогда посимвольно, чтобы позиции не съехали
+  // rare letters change length in lower case («İ») — then go char by char so positions don't shift
   if (low.length !== s.length) low = s.replace(/[\s\S]/gu, (c) => { const l = c.toLowerCase(); return l.length === c.length ? l : c; });
-  return low.replace(/ё/g, 'е');
+  return low.replace(/ё/g, 'е'); // i18n-ok: search normalization, not UI text
 }
 
 const BEFORE = 50, AFTER = 110;
-/** Кусок строки вокруг совпадения: { before, match, after }; обрезанное помечено «…». */
+/** A snippet of the line around a match: { before, match, after }; truncated parts are marked with «…». */
 function snippet(line, at, len) {
   let a = Math.max(0, at - BEFORE), b = Math.min(line.length, at + len + AFTER);
   const before = (a > 0 ? '…' : '') + line.slice(a, at).replace(/^\s+/, '');
@@ -19,9 +19,9 @@ function snippet(line, at, len) {
 }
 
 /**
- * docs — [{ path, text }]. Возвращает { files: [{ path, count, hits: [{ line, col, len, before, match, after }] }], total,
- * shown, truncated }: строки и позиции — с 1, как в строке состояния редактора. Совпадений в файле показывается не больше
- * perFile, всего — не больше limit (total — сколько их на самом деле).
+ * docs — [{ path, text }]. Returns { files: [{ path, count, hits: [{ line, col, len, before, match, after }] }], total,
+ * shown, truncated }: lines and positions are 1-based, as in the editor status bar. At most perFile matches are shown
+ * per file and at most limit in total (total — how many there actually are).
  */
 export function searchDocs(docs, query, { limit = 300, perFile = 30 } = {}) {
   const q = fold(String(query ?? '').trim());
@@ -47,7 +47,7 @@ export function searchDocs(docs, query, { limit = 300, perFile = 30 } = {}) {
   return out;
 }
 
-/** Позиция совпадения в тексте документа: сначала в той же строке и колонке, иначе — ближайшее к этой строке. null — нет. */
+/** Position of a match in the document text: same line and column first, else nearest to that line. null — none. */
 export function locate(text, query, line, col) {
   const q = fold(String(query ?? '').trim());
   if (!q) return null;

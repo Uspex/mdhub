@@ -1,17 +1,18 @@
 #!/usr/bin/env node
-// Обновление mdhub на VPS из git (ветка MDHUB_UPDATE_BRANCH; корень репозитория — папка app с кодом). Ставит deploy/install.sh; запускается от root из cron раз в
-// минуту (/etc/cron.d/mdhub) и сам решает, пора ли: смотрит ветку раз в MDHUB_UPDATE_EVERY минут или сразу, если в mdhub
-// нажали «Проверить обновления» (файл data/update-request). Вручную:
-//   node update.mjs --env <файл> --check     только посмотреть, что нового, и записать состояние
-//   node update.mjs --env <файл> --install   поставить, если есть новые коммиты (даже при MDHUB_UPDATE_AUTO=0)
-//   node update.mjs --env <файл> --force     переставить текущий коммит ветки, даже если он уже стоит
-//   node update.mjs --stamp                  записать version.json по текущему коммиту (для install.sh)
+// Updating mdhub on the VPS from git (branch MDHUB_UPDATE_BRANCH; the repository root is the app folder with the code).
+// Installed by deploy/install.sh; runs as root from cron every minute (/etc/cron.d/mdhub) and decides itself whether it's
+// time: checks the branch once every MDHUB_UPDATE_EVERY minutes, or right away if "Check for updates" was pressed in mdhub
+// (the data/update-request file). By hand:
+//   node update.mjs --env <file> --check     only see what's new and record the state
+//   node update.mjs --env <file> --install   install if there are new commits (even with MDHUB_UPDATE_AUTO=0)
+//   node update.mjs --env <file> --force     reinstall the branch's current commit even if it's already installed
+//   node update.mjs --stamp                  write version.json for the current commit (for install.sh)
 //
-// Папка сайта (MDHUB_SITE_DIR): app — клон (владелец root; mdhub в него писать не может), .env, data, projects, logs.
-// Порядок: git fetch → копия app.new на коммит ветки → npm ci, если поменялся package-lock.json → version.json → app → app.old, новый на
-// место → deploy/after-update.mjs, если есть (от пользователя mdhub) → перезапуск службы → mdhub ответил новой
-// сборкой, иначе откат. Состояние и список новых коммитов — data/update.json (их показывает mdhub в меню «Сервер»).
-// Данные и настройки (.env, data, projects) не трогаются. Только Node и git, без внешних пакетов.
+// Site folder (MDHUB_SITE_DIR): app — the clone (owned by root; mdhub cannot write to it), .env, data, projects, logs.
+// Order: git fetch → copy app.new at the branch commit → npm ci if package-lock.json changed → version.json → app →
+// app.old, the new one in its place → deploy/after-update.mjs if present (as the mdhub user) → service restart → mdhub
+// answered with the new build, otherwise rollback. State and the list of new commits — data/update.json (mdhub shows them
+// in the "Server" menu). Data and settings (.env, data, projects) are not touched. Node and git only, no external packages.
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -19,8 +20,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from '../server/env.mjs';
 import { versionInfo, gitVersion, stamp, git } from '../server/version.mjs';
+import { setDefaultLang, trSrv as t } from '../server/i18n.mjs';
 
-const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); // <сайт>/app — клон репозитория
+const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); // <site>/app — the repository clone
 const REPO = APP;
 const argv = process.argv.slice(2);
 const flag = (f) => argv.includes(f);
@@ -33,9 +35,11 @@ if (flag('--stamp')) {
   process.exit(0);
 }
 
-const envPath = path.resolve(arg('--env') || process.env.MDHUB_ENV || path.join(path.dirname(APP), '.env')); // <сайт>/.env
+const envPath = path.resolve(arg('--env') || process.env.MDHUB_ENV || path.join(path.dirname(APP), '.env')); // <site>/.env
 const env = { ...parseEnv(fs.readFileSync(envPath, 'utf8')), ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('MDHUB_'))) };
 const abs = (p) => (path.isAbsolute(p) ? p : path.resolve(path.dirname(envPath), p));
+// messages in the log and data/update.json (mdhub shows them as they are) — in the instance language MDHUB_LANG
+setDefaultLang(String(env.MDHUB_LANG || 'en').trim());
 const DATA = abs(env.MDHUB_DATA || 'data');
 const STATE = path.join(DATA, 'update.json'), REQUEST = path.join(DATA, 'update-request'), LOCK = path.join(DATA, 'update.lock');
 const BRANCH = env.MDHUB_UPDATE_BRANCH || 'master';
@@ -45,7 +49,7 @@ const AUTO = (env.MDHUB_UPDATE_AUTO ?? '1') !== '0';
 const EVERY = Math.max(1, Number(env.MDHUB_UPDATE_EVERY || 5));
 const RESTART = env.MDHUB_UPDATE_RESTART || 'supervisorctl restart mdhub';
 const NPM = env.MDHUB_UPDATE_NPM || 'npm ci --ignore-scripts --omit=dev --no-audit --no-fund';
-// от кого запускать after-update.mjs: не от root — иначе любой, кто может пушить в репозиторий, получит root на VPS
+// user to run after-update.mjs as: not root — otherwise anyone who can push to the repository gets root on the VPS
 const HOOK_USER = env.MDHUB_UPDATE_USER ?? 'mdhub';
 const PORT = Number(env.MDHUB_PORT || 34901);
 const HOST = String(env.MDHUB_HOSTS || `127.0.0.1:${PORT}`).split(',')[0].trim();
@@ -61,16 +65,16 @@ function writeState(st) {
   fs.writeFileSync(`${STATE}.tmp`, JSON.stringify(st, null, 1) + '\n', { mode: 0o644 });
   fs.renameSync(`${STATE}.tmp`, STATE);
 }
-/** Блокировка от двух запусков сразу (cron + вручную); зависшая старше 30 мин снимается. */
+/** Lock against two runs at once (cron + manual); a stale lock older than 30 min is removed. */
 function lock() {
   fs.mkdirSync(DATA, { recursive: true });
   try { fs.writeFileSync(LOCK, String(process.pid), { flag: 'wx' }); return true; } catch {
-    try { if (Date.now() - fs.statSync(LOCK).mtimeMs > 30 * 60000) { fs.rmSync(LOCK, { force: true }); return lock(); } } catch { /* сняли рядом */ }
+    try { if (Date.now() - fs.statSync(LOCK).mtimeMs > 30 * 60000) { fs.rmSync(LOCK, { force: true }); return lock(); } } catch { /* removed concurrently */ }
     return false;
   }
 }
 
-/** Сборка, с которой запущен работающий mdhub (boot), или null. */
+/** The build the running mdhub was started with (boot), or null. */
 function running() {
   return new Promise((resolve) => {
     const req = http.get({ host: '127.0.0.1', port: PORT, path: '/api/config', headers: { Host: HOST }, timeout: 3000 }, (res) => {
@@ -87,11 +91,11 @@ async function waitFor(build, seconds = 30) {
   for (let i = 0; i < seconds; i++) { if ((await running()) === build) return true; await sleep(1000); }
   return false;
 }
-/** Команда оболочки; вывод — в журнал шагов. */
+/** Shell command; output goes to the step log. */
 function sh(cmd, opts = {}) {
   const r = spawnSync(cmd, { shell: true, encoding: 'utf8', timeout: opts.timeout ?? 600000, cwd: opts.cwd, env: opts.env });
   const out = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim();
-  if (r.status !== 0) throw new Error(`«${cmd}»: ${out.split('\n').slice(-5).join(' / ') || r.error?.message || `код ${r.status}`}`);
+  if (r.status !== 0) throw new Error(`"${cmd}": ${out.split('\n').slice(-5).join(' / ') || r.error?.message || t('code {code}', { code: r.status })}`);
   return out;
 }
 function copyDir(from, to) {
@@ -107,46 +111,46 @@ async function install(head, target) {
   try {
     copyDir(REPO, NEW);
     G(NEW, 'reset', '--hard', '--quiet', target.commit);
-    G(NEW, 'clean', '-fdq'); // неотслеживаемое — прочь; игнорируемое (node_modules, version.json) остаётся
-    steps.push(`код ${target.build}`);
+    G(NEW, 'clean', '-fdq'); // untracked files go; ignored ones (node_modules, version.json) stay
+    steps.push(t('code {build}', { build: target.build }));
     const lockOld = fileText(path.join(APP, 'package-lock.json')), lockNew = fileText(path.join(NEW, 'package-lock.json'));
     if (lockOld !== lockNew || !fs.existsSync(path.join(NEW, 'node_modules'))) {
-      log(`библиотеки: ${NPM}`);
+      log(t('libraries: {cmd}', { cmd: NPM }));
       sh(NPM, { cwd: NEW });
-      steps.push('библиотеки по package-lock.json');
+      steps.push(t('libraries from package-lock.json'));
     }
     const v = stamp(NEW);
-    if (v.build !== target.build) throw new Error(`после переключения стоит ${v.build}, а нужен ${target.build}.`);
+    if (v.build !== target.build) throw new Error(t('after switching, {have} is installed, but {need} is required.', { have: v.build, need: target.build }));
   } catch (e) {
     fs.rmSync(NEW, { recursive: true, force: true });
     throw e;
   }
-  // замена: со старым кодом процесс продолжает работать, пока его не перезапустят
+  // swap: the process keeps running on the old code until it is restarted
   fs.rmSync(OLD, { recursive: true, force: true });
   fs.renameSync(REPO, OLD);
   fs.renameSync(NEW, REPO);
   const rollback = (why, restart) => {
-    log(`${why} — откат на ${head.build}`);
+    log(t('{why} — rolling back to {build}', { why, build: head.build }));
     fs.rmSync(BAD, { recursive: true, force: true });
     fs.renameSync(REPO, BAD);
     fs.renameSync(OLD, REPO);
-    if (restart) try { sh(RESTART); } catch (e) { log(`перезапуск после отката: ${e.message}`); }
-    return { ok: false, steps, error: `${why}; возвращена ${head.version} (неудачная — в ${BAD})` };
+    if (restart) try { sh(RESTART); } catch (e) { log(t('restart after rollback: {error}', { error: e.message })); }
+    return { ok: false, steps, error: t('{why}; {version} restored (the failed one is in {path})', { why, version: head.version, path: BAD }) };
   };
   const hook = path.join(APP, 'deploy', 'after-update.mjs');
   if (fs.existsSync(hook)) {
     const asUser = HOOK_USER && process.platform !== 'win32' && process.getuid?.() === 0;
     const cmd = `${asUser ? `runuser -u ${HOOK_USER} -- ` : ''}"${process.execPath}" "${hook}"`;
-    log(`after-update.mjs${asUser ? ` от ${HOOK_USER}` : ''}`);
+    log(asUser ? t('after-update.mjs as {user}', { user: HOOK_USER }) : 'after-update.mjs');
     try {
       const out = sh(cmd, { cwd: APP, env: { ...process.env, MDHUB_ENV: envPath, MDHUB_DATA: DATA, MDHUB_APP: APP, MDHUB_FROM: head.commit, MDHUB_TO: target.commit } });
       steps.push(`after-update.mjs${out ? `: ${out.split('\n').slice(-3).join(' / ')}` : ''}`);
-    } catch (e) { return rollback(`after-update.mjs не прошёл (${e.message})`, false); }
+    } catch (e) { return rollback(t('after-update.mjs failed ({error})', { error: e.message }), false); }
   }
-  log(`перезапуск: ${RESTART}`);
-  try { sh(RESTART); } catch (e) { log(`перезапуск: ${e.message}`); }
-  if (await waitFor(target.build)) { steps.push('перезапуск, отвечает новая сборка'); return { ok: true, steps }; }
-  return rollback('после перезапуска mdhub не ответил новой сборкой за 30 с', true);
+  log(t('restart: {cmd}', { cmd: RESTART }));
+  try { sh(RESTART); } catch (e) { log(t('restart failed: {error}', { error: e.message })); }
+  if (await waitFor(target.build)) { steps.push(t('restart, the new build answers')); return { ok: true, steps }; }
+  return rollback(t('after the restart mdhub did not answer with the new build within 30 s'), true);
 }
 
 async function main() {
@@ -155,21 +159,21 @@ async function main() {
   const requested = fs.existsSync(REQUEST);
   if (!fs.existsSync(path.join(REPO, '.git'))) {
     if (manual || requested) {
-      writeState({ ...prev, state: 'off', checkedAt: new Date().toISOString(), error: `${REPO} — не клон git; поставьте MDhub через deploy/install.sh.` });
+      writeState({ ...prev, state: 'off', checkedAt: new Date().toISOString(), error: t('{path} is not a git clone; install MDhub with deploy/install.sh.', { path: REPO }) });
       fs.rmSync(REQUEST, { force: true });
-      log(`${REPO} — не клон git; обновлять нечем.`);
+      log(t('{path} is not a git clone; nothing to update from.', { path: REPO }));
     }
     return;
   }
-  // по расписанию — не чаще раза в EVERY минут, если не просили
+  // on schedule — no more than once every EVERY minutes unless requested
   if (!manual && !requested && prev.checkedAt && Date.now() - Date.parse(prev.checkedAt) < EVERY * 60000) return;
-  if (!lock()) { if (manual) log('Уже идёт другая проверка.'); return; }
+  if (!lock()) { if (manual) log(t('Another check is already running.')); return; }
   let cur = versionInfo(APP, { fresh: true });
   const head = gitVersion(APP) ?? {};
-  // код подтянули мимо обновлялки (ручной git pull) — version.json отстал: переписать, иначе MDhub покажет старый номер
+  // code was pulled bypassing the updater (manual git pull) — version.json is stale: rewrite it, or MDhub shows the old number
   if (head.build && cur.build !== head.build) {
     stamp(APP);
-    log(`version.json отставал (${cur.version} · ${cur.build}) — записан по git: ${head.version} · ${head.build}; перезапустите службу, чтобы её номер сменился`);
+    log(t('version.json was behind ({old}) — rewritten from git: {new}; restart the service to change its number', { old: `${cur.version} · ${cur.build}`, new: `${head.version} · ${head.build}` }));
     cur = versionInfo(APP, { fresh: true });
   }
   const st = { checkedAt: new Date().toISOString(), auto: AUTO, branch: BRANCH, current: { version: cur.version, build: cur.build, date: cur.date, subject: cur.subject },
@@ -178,25 +182,25 @@ async function main() {
     fs.rmSync(REQUEST, { force: true });
     G(REPO, 'fetch', '--quiet', REMOTE, `+refs/heads/${BRANCH}:refs/remotes/${REMOTE}/${BRANCH}`);
     const target = gitVersion(APP, `${REMOTE}/${BRANCH}`);
-    if (!target) throw new Error(`Нет ветки ${REMOTE}/${BRANCH}.`);
+    if (!target) throw new Error(t('No branch {branch}.', { branch: `${REMOTE}/${BRANCH}` }));
     st.latest = { version: target.version, build: target.build, date: target.date, subject: target.subject };
     if (target.commit === head.commit && !flag('--force')) {
       st.state = 'current';
-      if (manual) log(`Стоит последняя: ${cur.version} · ${cur.build}.`);
+      if (manual) log(t('The latest is installed: {version}.', { version: `${cur.version} · ${cur.build}` }));
     } else if (prev.failed === target.commit && !flag('--install') && !flag('--force')) {
-      // этот коммит уже не встал — не перезапускать службу по кругу; ждём следующий коммит или --install
+      // this commit already failed to start — don't restart the service in a loop; wait for the next commit or --install
       Object.assign(st, { state: 'rolled-back', error: prev.error, failed: prev.failed, changes: prev.changes ?? [] });
-      if (manual) log(`${target.build} уже не встал: ${prev.error}. Повторить: --install.`);
+      if (manual) log(t('{build} already failed to start: {error}. To retry: --install.', { build: target.build, error: prev.error }));
     } else {
       const list = git(REPO, ['log', '--format=%h %cs %s', '-n', '30', `${head.commit}..${target.commit}`]) ?? '';
       const changes = list ? list.split('\n') : [];
-      if (!changes.length && target.commit !== head.commit) changes.push(`ветка ${BRANCH} переставлена назад, на ${target.build} ${target.subject ?? ''}`.trim());
+      if (!changes.length && target.commit !== head.commit) changes.push(t('branch {branch} was moved back, to {build} {subject}', { branch: BRANCH, build: target.build, subject: target.subject ?? '' }).trim());
       if ((!AUTO || flag('--check')) && !flag('--install') && !flag('--force')) {
         st.state = 'available';
         st.changes = changes;
-        log(`Доступна ${target.version} · ${target.build} (стоит ${cur.version}), изменений: ${changes.length} — поставить: --install.`);
+        log(t('Available: {version} (installed {current}), changes: {n} — to install: --install.', { version: `${target.version} · ${target.build}`, current: cur.version, n: changes.length }));
       } else {
-        log(`ставлю ${target.version} · ${target.build} вместо ${cur.version} · ${cur.build}`);
+        log(t('installing {version} instead of {current}', { version: `${target.version} · ${target.build}`, current: `${cur.version} · ${cur.build}` }));
         st.state = 'installing';
         st.changes = changes;
         writeState(st);
@@ -205,14 +209,14 @@ async function main() {
         if (r.ok) {
           st.state = 'installed'; st.installedAt = new Date().toISOString(); st.previous = st.current;
           st.current = { ...st.latest };
-          log(`готово: ${target.version}`);
+          log(t('done: {version}', { version: target.version }));
         } else { st.state = 'rolled-back'; st.error = r.error; st.failed = target.commit; process.exitCode = 1; }
       }
     }
   } catch (e) {
     st.state = 'error';
     st.error = e.message;
-    log(`ошибка: ${e.message}`);
+    log(t('error: {error}', { error: e.message }));
     process.exitCode = 1;
   } finally {
     writeState(st);

@@ -1,0 +1,21 @@
+// Russian translations: server control messages (scripts/ctl.mjs — mdhub.cmd and MDhub.exe).
+export default {
+  'Open in the browser: {url}': 'Откройте в браузере: {url}',
+  'MDhub is already running: {url}': 'MDhub уже работает: {url}',
+  'MDhub started: {url}': 'MDhub запущен: {url}',
+  'MDhub did not start — the server exited right away.': 'MDhub не запустился — сервер сразу завершился.',
+  'MDhub did not start within 10 s.': 'MDhub не запустился за 10 с.',
+  'Log ({path}):': 'Лог ({path}):',
+  'Log: {path}': 'Лог: {path}',
+  'Dictionary languages were not saved: {error}': 'Языки словаря не записаны: {error}',
+  'Could not open {file}': 'Не удалось открыть {file}',
+  'Edge or Chrome was not found — opening in the default browser.': 'Не найден Edge или Chrome — открываю в браузере по умолчанию.',
+  'MDhub window: {url}': 'Окно MDhub: {url}',
+  'Stopped (PID {pid}).': 'Остановлен (PID {pid}).',
+  'Could not stop it.': 'Не удалось остановить.',
+  'Stopped.': 'Остановлен.',
+  'Not running.': 'Не запущен.',
+  'No log yet.': 'Лога нет.',
+  'Running: {url}': 'Работает: {url}',
+  'Unknown command “{cmd}”. Available: start, stop, restart, status, logs, window.': 'Неизвестная команда «{cmd}». Есть: start, stop, restart, status, logs, window.',
+};

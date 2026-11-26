@@ -1,0 +1,58 @@
+# PC ↔ server sync
+
+*Русский: [ru/sync.md](ru/sync.md)*
+
+MDhub has its own sync — no third-party tools. The PC keeps working with local files; MDhub on the PC compares them with
+the server and carries changes both ways.
+
+## Set up
+
+1. Install MDhub on a server ([server.md](server.md)). The installer prints `MDHUB_SYNC_URL` and `MDHUB_SYNC_TOKEN`.
+2. On the PC, in `mdhub/.env` (the folder above `app`):
+   ```
+   MDHUB_MODE=local
+   MDHUB_SYNC_URL=https://mdhub.example.com
+   MDHUB_SYNC_TOKEN=<token from the installer>
+   ```
+3. Restart MDhub on the PC, open the project → sync icon in the header → **Привязать к проекту на сервере…** (Link to a
+   server project) → choose the project.
+
+The first sync uploads the files; after that MDhub syncs every 15 s (`MDHUB_SYNC_INTERVAL`) and one second after an edit.
+
+`MDHUB_SYNC_TOKEN` is the token only: in `MDHUB_SYNC_TOKENS=pc:abc…` on the server, `pc` is the device name and `abc…` the
+token.
+
+## How changes are merged
+
+For each file MDhub compares the PC version, the server version and the version from the last sync:
+
+- changed on one side — copied to the other;
+- deleted on one side and unchanged on the other — deleted (into `.mdhub_trash` on both sides);
+- deleted on one side and edited on the other — the edit is restored;
+- changed on both sides — the PC version keeps the name (and goes to the server), the server version is saved next to it
+  as `name.konflikt-DD-MM-YYYY-HHMM.md` on both sides and listed under conflicts in the sync menu;
+- `.kb.json` (titles and order) is merged automatically.
+
+On the first sync identical files are linked, files present on one side only are copied, different ones become
+conflicts. A move is a delete plus a create. Edits made by other programs on disk are detected by content hash.
+
+## What is synced
+
+Everything in the project folder except hidden files (but `.kb.json` is synced) and `node_modules`: Markdown, images,
+manifests. Not synced: `.mdhub_trash`, `.git`, `.obsidian`, temporary files, files over 15 MB (shown in the menu).
+
+## Devices
+
+- Another device — add `name:token` to `MDHUB_SYNC_TOKENS` on the server (comma-separated, token at least 24 characters),
+  then `supervisorctl restart mdhub`. Generate a token:
+  `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`.
+- Revoke a device — remove its `name:token` and restart.
+
+## Sync icon
+
+**Синхр.** (synced) / **Сверка…** (syncing) / **Нет связи** (no connection) / **Конфликты: N** (conflicts) / **Не синхр.**
+(not linked). The menu shows the server, the last sync time, **Сверить сейчас** (sync now), conflicts (a click opens the
+server copy), link and unlink, and the MDhub versions on the PC and on the server.
+
+"No connection" with 401 in the PC log — the token does not match `MDHUB_SYNC_TOKENS`; with 403 or an HTML page — Cloudflare
+blocks the requests (see [server.md](server.md), HTTPS modes).

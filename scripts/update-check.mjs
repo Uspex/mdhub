@@ -1,17 +1,18 @@
-// Проверка обновления из git целиком, на ПК, в .tmp\update-check (настоящий репозиторий не трогается):
-// bare-репозиторий вместо GitHub ← рабочая копия с коммитами; «VPS» — папка сайта с клоном app и .env, как после deploy/install.sh, работающий mdhub и
-// deploy/update.mjs: та же версия, «Доступна» с коммитами, интервал, кнопка → установка и перезапуск, after-update.mjs,
-// npm при смене package-lock.json, сломанный сервер → откат (и не по кругу), сломанный after-update → откат до перезапуска.
-// Запуск: node app\scripts\update-check.mjs
+// End-to-end check of updating from git, on the PC, in .tmp\update-check (the real repository is not touched):
+// a bare repository instead of GitHub ← a working copy with commits; "VPS" — a site folder with an app clone and .env as
+// after deploy/install.sh, a running mdhub and deploy/update.mjs: same version, "Available" with commits, interval,
+// button → install and restart, after-update.mjs, npm when package-lock.json changes, broken server → rollback (and no
+// retry loop), broken after-update → rollback before restart.
+// Run: node app\scripts\update-check.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); // код: mdhub\app
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); // code: mdhub\app
 const HOME = path.dirname(ROOT);
 const T = path.join(HOME, '.tmp', 'update-check');
-const ORIGIN = path.join(T, 'origin.git'), WORK = path.join(T, 'work'), OPT = path.join(T, 'site', 'app'), SRV = path.join(T, 'site'); // как на VPS: /var/www/<домен>/app и .env рядом
+const ORIGIN = path.join(T, 'origin.git'), WORK = path.join(T, 'work'), OPT = path.join(T, 'site', 'app'), SRV = path.join(T, 'site'); // as on the VPS: /var/www/<domain>/app with .env next to it
 const PORT = 34911;
 let ok = 0;
 const pass = (msg) => { ok++; console.log(`✔ ${msg}`); };
@@ -22,9 +23,9 @@ const git = (dir, ...args) => {
   return r.stdout.trim();
 };
 const commit = (msg, edit) => { edit(); git(WORK, 'add', '-A'); git(WORK, 'commit', '-qm', msg); git(WORK, 'push', '-q', 'origin', 'master'); return git(WORK, 'rev-parse', 'HEAD').slice(0, 12); };
-const W = (...p) => path.join(WORK, ...p); // корень репозитория = папка app
+const W = (...p) => path.join(WORK, ...p); // repository root = the app folder
 
-// ---------- «GitHub» и рабочая копия ----------
+// ---------- "GitHub" and the working copy ----------
 fs.rmSync(T, { recursive: true, force: true });
 fs.mkdirSync(T, { recursive: true });
 spawnSync('git', ['init', '-q', '--bare', '-b', 'master', ORIGIN]);
@@ -34,15 +35,15 @@ for (const item of ['server', 'public', 'deploy', 'package.json', 'package-lock.
 }
 git(WORK, 'init', '-q', '-b', 'master');
 git(WORK, 'remote', 'add', 'origin', ORIGIN);
-const b1 = commit('первая версия', () => {});
+const b1 = commit('First version', () => {});
 
-// ---------- «VPS»: клон, библиотеки, штамп (как deploy/install.sh) ----------
+// ---------- "VPS": clone, libraries, stamp (like deploy/install.sh) ----------
 fs.mkdirSync(path.dirname(OPT), { recursive: true });
 spawnSync('git', ['clone', '-q', '--branch', 'master', ORIGIN, OPT]);
 fs.cpSync(path.join(ROOT, 'node_modules'), path.join(OPT, 'node_modules'), { recursive: true });
 spawnSync(process.execPath, [path.join(OPT, 'deploy', 'update.mjs'), '--stamp']);
 fs.mkdirSync(SRV, { recursive: true });
-// перезапуск «службы»: убить и поднять сервер из OPT заново (на VPS это supervisorctl restart mdhub)
+// "service" restart: kill the server and start it again from OPT (on the VPS this is supervisorctl restart mdhub)
 const PID = path.join(T, 'server.pid'), NPM_MARK = path.join(T, 'npm-ran');
 fs.writeFileSync(path.join(T, 'restart.mjs'), `
 import fs from 'node:fs'; import { spawn } from 'node:child_process';
@@ -55,96 +56,103 @@ fs.writeFileSync(${JSON.stringify(PID)}, String(c.pid)); c.unref();
 fs.writeFileSync(path.join(SRV, '.env'), [
   `MDHUB_PORT=${PORT}`, 'MDHUB_DATA=data', 'MDHUB_UPDATE_BRANCH=master', 'MDHUB_UPDATE_USER=',
   `MDHUB_UPDATE_RESTART='"${process.execPath}" "${path.join(T, 'restart.mjs')}"'`,
-  // без сети: вместо npm ci — отметка, что шаг был (node_modules остаются из копии)
+  // offline: instead of npm ci — a marker that the step ran (node_modules stay from the copy)
   `MDHUB_UPDATE_NPM='"${process.execPath}" -e "require('fs').writeFileSync(process.argv[1], process.cwd())" "${NPM_MARK}"'`, '',
 ].join('\n'));
 
-function cleanup() { try { process.kill(Number(fs.readFileSync(PID, 'utf8'))); } catch { /* уже нет */ } }
+function cleanup() { try { process.kill(Number(fs.readFileSync(PID, 'utf8'))); } catch { /* already gone */ } }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function cfg() { try { return await (await fetch(`http://127.0.0.1:${PORT}/api/config`)).json(); } catch { return null; } }
 async function waitBoot(b) { for (let i = 0; i < 40; i++) { if ((await cfg())?.boot === b) return true; await sleep(250); } return false; }
 const update = (...args) => new Promise((resolve) => {
-  // без --env: обновлялка сама берёт <сайт>/.env рядом с папкой app
-  const c = spawn(process.execPath, [path.join(OPT, 'deploy', 'update.mjs'), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+  // no --env: the updater picks up <site>/.env next to the app folder itself
+  // without MDHUB_* from this shell: the language and the rest come from <site>/.env only
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('MDHUB_')));
+  const c = spawn(process.execPath, [path.join(OPT, 'deploy', 'update.mjs'), ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
   c.on('close', () => resolve(out));
 });
 const state = () => JSON.parse(fs.readFileSync(path.join(SRV, 'data', 'update.json'), 'utf8'));
-const ask = () => fs.writeFileSync(path.join(SRV, 'data', 'update-request'), 'x'); // «Проверить обновления» в mdhub
+const ask = () => fs.writeFileSync(path.join(SRV, 'data', 'update-request'), 'x'); // "Check for updates" in mdhub
 const head = () => git(OPT, 'rev-parse', 'HEAD').slice(0, 12);
 
-// ---------- проверки ----------
+// ---------- checks ----------
 spawnSync(process.execPath, [path.join(T, 'restart.mjs')]);
-if (!(await waitBoot(b1))) fail('поставленный mdhub не поднялся');
+if (!(await waitBoot(b1))) fail('the installed mdhub did not come up');
 const c1 = await cfg();
-if (c1.version !== '0.1.1' || c1.source !== 'stamp') fail(`версия после установки: ${JSON.stringify(c1)}`);
-pass(`установлен клоном: ${c1.version} · ${c1.build} (из version.json), отвечает`);
+if (c1.version !== '0.1.1' || c1.source !== 'stamp') fail(`version after install: ${JSON.stringify(c1)}`);
+pass(`installed as a clone: ${c1.version} · ${c1.build} (from version.json), answers`);
 
 let out = await update('--check');
-if (state().state !== 'current') fail(`та же версия — ожидалось «current», а ${state().state}\n${out}`);
-pass('новых коммитов нет — «обновлений нет»');
+if (state().state !== 'current' || !/The latest is installed: 0\.1\.1/.test(out)) fail(`same version — expected "current", got ${state().state}\n${out}`);
+pass('no new commits — "no updates"; the log is in English by default');
 
-const b2 = commit('Новая кнопка в меню', () => fs.appendFileSync(W('public', 'js', 'dom.js'), '\n// update-check 2\n'));
+const b2 = commit('New menu button', () => fs.appendFileSync(W('public', 'js', 'dom.js'), '\n// update-check 2\n'));
 out = await update('--check');
 let s = state();
-if (s.state !== 'available' || s.latest?.version !== '0.1.2' || !s.changes?.[0]?.includes('Новая кнопка в меню')) fail(`--check: ${JSON.stringify(s)}\n${out}`);
-if ((await cfg()).boot !== b1) fail('--check поставил обновление');
-pass(`--check: «Доступна 0.1.2», в списке коммит «${s.changes[0].split(' ').slice(2).join(' ')}», ничего не поставлено`);
+if (s.state !== 'available' || s.latest?.version !== '0.1.2' || !s.changes?.[0]?.includes('New menu button') || !/Available: 0\.1\.2/.test(out)) fail(`--check: ${JSON.stringify(s)}\n${out}`);
+if ((await cfg()).boot !== b1) fail('--check installed the update');
+pass(`--check: "Available: 0.1.2", the list has commit "${s.changes[0].split(' ').slice(2).join(' ')}", nothing installed`);
 await update();
-if (state().state !== 'available' || head() !== b1) fail('по расписанию проверка не выждала интервал');
-pass('по расписанию — ждёт MDHUB_UPDATE_EVERY минут после прошлой проверки');
+if (state().state !== 'available' || head() !== b1) fail('the scheduled check did not wait for the interval');
+pass('on schedule — waits MDHUB_UPDATE_EVERY minutes after the previous check');
 
 ask();
 out = await update();
 s = state();
-if (s.state !== 'installed' || !(await waitBoot(b2)) || head() !== b2) fail(`по кнопке не поставилось: ${s.state} ${s.error ?? ''}\n${out}`);
-if ((await cfg()).version !== '0.1.2' || s.previous?.version !== '0.1.1') fail(`после установки: ${JSON.stringify(await cfg())} ${JSON.stringify(s)}`);
-pass(`«Проверить обновления» → 0.1.1 → 0.1.2, перезапуск, отвечает ${b2}; шаги: ${s.steps.join(' → ')}`);
+if (s.state !== 'installed' || !(await waitBoot(b2)) || head() !== b2) fail(`not installed by the button: ${s.state} ${s.error ?? ''}\n${out}`);
+if ((await cfg()).version !== '0.1.2' || s.previous?.version !== '0.1.1') fail(`after install: ${JSON.stringify(await cfg())} ${JSON.stringify(s)}`);
+if (s.steps.at(-1) !== 'restart, the new build answers') fail(`steps are not in English: ${s.steps.join(' → ')}`);
+pass(`"Check for updates" → 0.1.1 → 0.1.2, restart, ${b2} answers; steps: ${s.steps.join(' → ')}`);
 
-// свои команды при обновлении: after-update.mjs от пользователя mdhub (здесь — от себя)
-const b3 = commit('Хук после обновления', () => fs.writeFileSync(W('deploy', 'after-update.mjs'),
-  "import fs from 'node:fs'; import path from 'node:path';\nfs.writeFileSync(path.join(process.env.MDHUB_DATA, 'hook.txt'), `${process.env.MDHUB_FROM.slice(0, 12)}→${process.env.MDHUB_TO.slice(0, 12)}`);\nconsole.log('миграция данных: ок');\n"));
+// custom commands on update: after-update.mjs as the mdhub user (here — as ourselves)
+const b3 = commit('After-update hook', () => fs.writeFileSync(W('deploy', 'after-update.mjs'),
+  "import fs from 'node:fs'; import path from 'node:path';\nfs.writeFileSync(path.join(process.env.MDHUB_DATA, 'hook.txt'), `${process.env.MDHUB_FROM.slice(0, 12)}→${process.env.MDHUB_TO.slice(0, 12)}`);\nconsole.log('data migration: ok');\n"));
 await update('--install');
-const hook = fs.readFileSync(path.join(SRV, 'data', 'hook.txt'), 'utf8');
-if (state().state !== 'installed' || hook !== `${b2}→${b3}` || !(await waitBoot(b3))) fail(`after-update.mjs: ${state().state} ${hook}`);
-pass(`after-update.mjs выполнен (${hook}), вывод в шагах: «${state().steps.find((x) => x.startsWith('after-update'))}»`);
+const hook = fs.existsSync(path.join(SRV, 'data', 'hook.txt')) ? fs.readFileSync(path.join(SRV, 'data', 'hook.txt'), 'utf8') : '(no hook.txt)';
+if (state().state !== 'installed' || hook !== `${b2}→${b3}` || !(await waitBoot(b3))) fail(`after-update.mjs: ${state().state} ${hook} ${state().error ?? ''}`);
+pass(`after-update.mjs ran (${hook}), its output in the steps: "${state().steps.find((x) => x.startsWith('after-update'))}"`);
 
-// package-lock.json поменялся → npm ci (здесь — отметка)
-const b4 = commit('Обновлены библиотеки', () => fs.appendFileSync(W('package-lock.json'), '\n'));
+// package-lock.json changed → npm ci (here — a marker)
+const b4 = commit('Libraries updated', () => fs.appendFileSync(W('package-lock.json'), '\n'));
 await update('--install');
-if (state().state !== 'installed' || !fs.existsSync(NPM_MARK) || !(await waitBoot(b4))) fail(`npm при смене package-lock.json: ${state().state} ${state().error ?? ''}`);
-pass('package-lock.json изменился → npm ci в новом коде до переключения');
+if (state().state !== 'installed' || !fs.existsSync(NPM_MARK) || !(await waitBoot(b4))) fail(`npm when package-lock.json changes: ${state().state} ${state().error ?? ''}`);
+pass('package-lock.json changed → npm ci in the new code before the switch');
 
-// сломанный сервер — откат, и не по кругу
-const b5 = commit('Сломанный сервер', () => fs.appendFileSync(W('server', 'main.mjs'), '\nthrow new Error("сломано для проверки");\n'));
+// broken server — rollback, and no retry loop
+const b5 = commit('Broken server', () => fs.appendFileSync(W('server', 'main.mjs'), '\nthrow new Error("broken for the check");\n'));
 out = await update('--install');
 s = state();
-if (s.state !== 'rolled-back' || s.failed?.slice(0, 12) !== b5 || !(await waitBoot(b4)) || head() !== b4) fail(`сломанный сервер: ${s.state} ${s.error ?? ''}\n${out}`);
+if (s.state !== 'rolled-back' || s.failed?.slice(0, 12) !== b5 || !(await waitBoot(b4)) || head() !== b4) fail(`broken server: ${s.state} ${s.error ?? ''}\n${out}`);
 ask();
 out = await update();
-if (state().state !== 'rolled-back' || (await cfg()).boot !== b4 || head() !== b4) fail(`повторная проверка снова ставила сломанную: ${state().state}\n${out}`);
-pass(`сломанная 0.1.5 не поднялась — откат на ${b4}; повторная проверка её не ставит снова`);
+if (state().state !== 'rolled-back' || (await cfg()).boot !== b4 || head() !== b4) fail(`the repeated check installed the broken one again: ${state().state}\n${out}`);
+pass(`the broken 0.1.5 did not come up — rolled back to ${b4}; the repeated check does not install it again`);
 
-// сломанный after-update — откат до перезапуска
-const b6 = commit('Починен сервер, сломан хук', () => {
+// broken after-update — rollback before restart
+const b6 = commit('Server fixed, hook broken', () => {
   const f = W('server', 'main.mjs');
-  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('\nthrow new Error("сломано для проверки");\n', ''));
-  fs.writeFileSync(W('deploy', 'after-update.mjs'), "console.error('миграция упала'); process.exit(3);\n");
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('\nthrow new Error("broken for the check");\n', ''));
+  fs.writeFileSync(W('deploy', 'after-update.mjs'), "console.error('migration failed'); process.exit(3);\n");
 });
 const pidBefore = fs.readFileSync(PID, 'utf8');
 ask();
 out = await update();
 s = state();
-if (s.state !== 'rolled-back' || !/after-update/.test(s.error) || head() !== b4 || fs.readFileSync(PID, 'utf8') !== pidBefore) fail(`сломанный хук: ${s.state} ${s.error ?? ''}\n${out}`);
-pass(`after-update.mjs упал — откат на ${b4} без перезапуска службы (${b6} не встал)`);
+if (s.state !== 'rolled-back' || !/after-update\.mjs failed/.test(s.error) || head() !== b4 || fs.readFileSync(PID, 'utf8') !== pidBefore) fail(`broken hook: ${s.state} ${s.error ?? ''}\n${out}`);
+pass(`after-update.mjs failed — rolled back to ${b4} without restarting the service (${b6} did not go in)`);
 
-const b7 = commit('Починен хук', () => fs.rmSync(W('deploy', 'after-update.mjs')));
-await update('--install');
-if (state().state !== 'installed' || !(await waitBoot(b7)) || (await cfg()).version !== '0.1.7') fail(`после починки: ${state().state} ${state().error ?? ''}`);
-pass(`следующий коммит встал: ${(await cfg()).version} · ${b7}`);
+// MDHUB_LANG=ru in <site>/.env — the log and data/update.json in Russian
+fs.appendFileSync(path.join(SRV, '.env'), 'MDHUB_LANG=ru\n');
+const b7 = commit('Hook fixed', () => fs.rmSync(W('deploy', 'after-update.mjs')));
+out = await update('--install');
+if (state().state !== 'installed' || !(await waitBoot(b7)) || (await cfg()).version !== '0.1.7') fail(`after the fix: ${state().state} ${state().error ?? ''}`);
+const RU_STEP = 'перезапуск, отвечает новая сборка'; // i18n-ok — the Russian translation (MDHUB_LANG=ru)
+if (state().steps.at(-1) !== RU_STEP || !/ставлю 0\.1\.7/.test(out)) fail(`MDHUB_LANG=ru: ${state().steps.join(' → ')}\n${out}`); // i18n-ok — the Russian translation
+pass(`the next commit went in: ${(await cfg()).version} · ${b7}; with MDHUB_LANG=ru the steps are in Russian: ${state().steps.join(' → ')}`);
 
 cleanup();
 await sleep(300);
 fs.rmSync(T, { recursive: true, force: true });
-console.log(`\nВсе проверки прошли: ${ok}.`);
+console.log(`\nAll checks passed: ${ok}.`);

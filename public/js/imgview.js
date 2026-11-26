@@ -1,14 +1,15 @@
-// Картинка во вкладке MDhub — как документ (задача 22): своя панель (масштаб, «Заменить», «Вставить в документ»,
-// «Путь», «Удалить»), под ней — картинка в рамках вкладки: масштаб колесом, кнопками и щипком, сдвиг перетаскиванием.
-// В файл просмотр ничего не пишет; что делать кнопкам, решает main.js (actions).
+// An image in an MDhub tab, like a document (task 22): its own toolbar (zoom, «Заменить», «Вставить в документ»,
+// «Путь», «Удалить»), below it the image within the tab bounds: zoom by wheel, buttons and pinch, pan by dragging.
+// The viewer writes nothing to the file; what the buttons do is decided by main.js (actions).
 import { h } from './dom.js';
 import { icon } from './toolbar.js';
+import { t } from './i18n.js';
 
 const MAX = 16, STEP = 1.25, EDGE = 60, PAD = 24;
 
 /**
- * Вкладка картинки с тем же видом снаружи, что у редактора (el, focus, shown, caretInfo…), чтобы main.js держал её
- * в общем списке вкладок. actions: replace(), insert(), copy(), remove(); info() — перерисовать строку состояния.
+ * Image tab with the same outward shape as the editor (el, focus, shown, caretInfo…), so main.js can keep it
+ * in the common tab list. actions: replace(), insert(), copy(), remove(); info() — redraw the status bar.
  */
 export function createImageTab(url, alt, actions) {
   let k = 1, x = 0, y = 0, nw = 0, nh = 0, fitted = true, src = url, blobUrl = null, bytes = 0, failed = false;
@@ -18,26 +19,26 @@ export function createImageTab(url, alt, actions) {
   const btn = (content, tip, fn, label = '') => h('button', { class: `tbtn${label ? ' wide' : ''}`, type: 'button', 'data-tip': tip, 'aria-label': label || tip, onmousedown: keep, onclick: fn },
     h('span', { class: 'tbox' }, content),
     label ? h('span', { class: 'tlabel keep', text: label }) : null);
-  const pct = h('button', { class: 'iv-pct', type: 'button', 'data-tip': 'Настоящий размер (клавиша 1)', onmousedown: keep, onclick: () => zoomTo(1), text: '100%' });
+  const pct = h('button', { class: 'iv-pct', type: 'button', 'data-tip': t('Actual size (key 1)'), onmousedown: keep, onclick: () => zoomTo(1), text: '100%' });
   const group = (cls, ...kids) => h('div', { class: `tgroup ${cls}` }, ...kids);
   const bar = h('div', { class: 'imgbar' }, h('div', { class: 'tbar' },
-    group('', btn(glyph('−'), 'Уменьшить (клавиша −)', () => zoomTo(k / STEP)), pct, btn(glyph('+'), 'Увеличить (клавиша +)', () => zoomTo(k * STEP)),
-      btn(icon('fit'), 'Картинка целиком во вкладке (клавиша 0)', () => fit(), 'Вписать')),
-    group('', btn(icon('swap'), 'Заменить картинку другим файлом того же вида: имя и ссылки на неё в документах остаются', () => actions.replace(), 'Заменить'),
-      btn(icon('image'), 'Вставить картинку в последний открытый документ, на место курсора', () => actions.insert(), 'Вставить в документ'),
-      btn(icon('copy'), 'Скопировать путь файла от корня проекта', () => actions.copy(), 'Путь')),
-    group('end', btn(icon('trash'), 'Удалить файл картинки в корзину проекта', () => actions.remove(), 'Удалить'))));
+    group('', btn(glyph('−'), t('Zoom out (key −)'), () => zoomTo(k / STEP)), pct, btn(glyph('+'), t('Zoom in (key +)'), () => zoomTo(k * STEP)),
+      btn(icon('fit'), t('Whole image in the tab (key 0)'), () => fit(), t('Fit'))),
+    group('', btn(icon('swap'), t('Replace the image with another file of the same type: the name and links to it in documents stay'), () => actions.replace(), t('Replace')),
+      btn(icon('image'), t('Insert the image into the last open document, at the caret'), () => actions.insert(), t('Insert into document')),
+      btn(icon('copy'), t('Copy the file path from the project root'), () => actions.copy(), t('Path'))),
+    group('end', btn(icon('trash'), t('Move the image file to the project trash'), () => actions.remove(), t('Delete')))));
   const stage = h('div', { class: 'imgview', tabindex: '-1' }, img);
   const el = h('div', { class: 'ed imgtab' }, bar, stage);
 
-  /** Масштаб, при котором картинка целиком входит во вкладку; больше настоящего размера не растягивает. */
+  /** Zoom at which the whole image fits in the tab; never stretches beyond its natural size. */
   const fitK = () => Math.min(1, (stage.clientWidth - 2 * PAD) / nw, (stage.clientHeight - 2 * PAD) / nh);
   function draw() {
     const w = nw * k, ht = nh * k;
-    // картинку нельзя утащить за край целиком: во вкладке остаётся хотя бы полоса EDGE
+    // the image can't be dragged entirely past the edge: at least an EDGE strip stays in the tab
     x = Math.min(stage.clientWidth - EDGE, Math.max(EDGE - w, x));
     y = Math.min(stage.clientHeight - EDGE, Math.max(EDGE - ht, y));
-    // размер — шириной и высотой, а не scale: SVG и после увеличения рисуется чётко
+    // size via width and height, not scale: SVG stays crisp after zooming in
     img.style.width = `${w}px`;
     img.style.height = `${ht}px`;
     img.style.transform = `translate(${x}px, ${y}px)`;
@@ -51,7 +52,7 @@ export function createImageTab(url, alt, actions) {
     fitted = true;
     draw();
   }
-  /** Сменить масштаб так, чтобы точка (px, py) вкладки осталась над той же точкой картинки; по умолчанию — середина. */
+  /** Change the zoom so that point (px, py) of the tab stays over the same image point; default: center. */
   function zoomTo(next, px = stage.clientWidth / 2, py = stage.clientHeight / 2) {
     if (!nw) return;
     const k2 = Math.min(MAX, Math.max(Math.min(fitK(), 1) / 4, next));
@@ -61,9 +62,9 @@ export function createImageTab(url, alt, actions) {
     fitted = false;
     draw();
   }
-  const size = (n) => (n < 1024 ? `${n} Б` : n < 1024 * 1024 ? `${Math.round(n / 1024)} КБ` : `${(n / 1024 / 1024).toFixed(1)} МБ`);
+  const size = (n) => (n < 1024 ? t('{n} B', { n }) : n < 1024 * 1024 ? t('{n} KB', { n: Math.round(n / 1024) }) : t('{n} MB', { n: (n / 1024 / 1024).toFixed(1) }));
 
-  /** Загрузить файл заново (после «Заменить», правки на диске или переезда): без кеша, размер файла — по ответу. */
+  /** Reload the file (after «Заменить», an edit on disk or a move): no cache, file size taken from the response. */
   async function load(next = src) {
     src = next;
     try {
@@ -89,12 +90,12 @@ export function createImageTab(url, alt, actions) {
   stage.addEventListener('wheel', (e) => {
     e.preventDefault();
     if (!nw) return;
-    const d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY; // Firefox считает строками
+    const d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY; // Firefox counts in lines
     const r = stage.getBoundingClientRect();
-    zoomTo(k * Math.exp(-d * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - r.left, e.clientY - r.top); // с Ctrl приходит щипок сенсорной панели
+    zoomTo(k * Math.exp(-d * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - r.left, e.clientY - r.top); // a touchpad pinch arrives with Ctrl
   }, { passive: false });
 
-  // указатели: один — сдвиг, два пальца — щипок (масштаб вокруг середины между ними) и сдвиг
+  // pointers: one — pan, two fingers — pinch (zoom around the midpoint between them) and pan
   const pts = new Map();
   let moved = 0, onImg = false, lastTap = null;
   const local = (e) => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
@@ -127,7 +128,7 @@ export function createImageTab(url, alt, actions) {
     if (pts.size) return;
     stage.classList.remove('drag');
     if (e.type !== 'pointerup' || moved > 4 || !onImg) { lastTap = null; return; }
-    // два щелчка подряд по картинке — «вписать» ⇄ крупнее
+    // double click on the image — «вписать» (fit) ⇄ larger
     const now = Date.now(), q = local(e);
     if (lastTap && now - lastTap.t < 350 && Math.hypot(q.x - lastTap.x, q.y - lastTap.y) < 24) {
       lastTap = null;
@@ -148,20 +149,20 @@ export function createImageTab(url, alt, actions) {
     else return;
     e.preventDefault();
   });
-  // вкладка меняет размер (окно, панель структуры) или впервые показана: вписанная картинка вписывается заново
+  // the tab is resized (window, structure panel) or shown for the first time: a fitted image is fitted again
   new ResizeObserver(() => { if (nw && stage.clientWidth) { if (fitted) fit(); else draw(); } }).observe(stage);
 
   load();
   return {
     el, kind: 'image',
     value: '', caretInfo: { line: 1, col: 1, marks: [] },
-    /** Для строки состояния: размер картинки и файла. */
-    get info() { return failed ? 'Картинка не загрузилась' : nw ? `${nw} × ${nh} px${bytes ? ` · ${size(bytes)}` : ''}` : 'Загрузка…'; },
+    /** For the status bar: image and file size. */
+    get info() { return failed ? t('The image failed to load') : nw ? `${nw} × ${nh} px${bytes ? ` · ${size(bytes)}` : ''}` : t('Loading…'); },
     focus: () => stage.focus({ preventScroll: true }),
     shown: () => { if (nw && fitted) fit(); },
     reload: (next) => load(next),
     destroy: () => { if (blobUrl) URL.revokeObjectURL(blobUrl); },
-    // остальное main.js зовёт у редактора текста; картинке это не нужно
+    // main.js calls the rest on a text editor; an image doesn't need it
     reset() {}, setMarks() {}, cmd() {}, linkInfo: () => ({}),
   };
 }

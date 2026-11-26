@@ -13,15 +13,15 @@ import java.io.File;
 import java.io.FileNotFoundException;
 
 /**
- * Снимок с камеры для кнопки «Картинка»: камера пишет фото в кеш приложения по адресу
- * content://app.mdhub.android.capture/photo-<время>.jpg, а WebView читает его оттуда и отдаёт MDhub.
- * Без AndroidX (FileProvider) — своих двадцать строк. Чужим приложениям провайдер закрыт (exported=false),
- * доступ к одному снимку камера получает разовым разрешением из Intent.
+ * Camera photo for the "Image" button: the camera writes the photo into the app cache at
+ * content://app.mdhub.android.capture/photo-<time>.jpg, and WebView reads it from there and hands it to MDhub.
+ * No AndroidX (FileProvider) — twenty lines of our own instead. The provider is closed to other apps (exported=false);
+ * the camera gets access to a single photo through a one-time permission from the Intent.
  */
 public class CaptureProvider extends ContentProvider {
     static final String AUTHORITY = "app.mdhub.android.capture";
 
-    /** Новый адрес для снимка; старые снимки (старше суток) удаляются. */
+    /** A new URI for a photo; old photos (older than a day) are deleted. */
     static Uri newUri(Context c) {
         File dir = new File(c.getCacheDir(), "capture");
         //noinspection ResultOfMethodCallIgnored

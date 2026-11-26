@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Снять MDhub с сервера, от root. Настройки — /etc/mdhub/deploy.env (пишет install.sh).
+# Remove MDhub from the server, as root. Settings — /etc/mdhub/deploy.env (written by install.sh).
 #
-#   sudo bash uninstall.sh            убрать службу, vhost nginx и cron; папка сайта (проекты, data, .env) и бэкапы остаются
-#   sudo bash uninstall.sh --purge    то же + удалить папку сайта, /etc/mdhub, пользователя mdhub и сертификат
-#                                     (спросит подтверждение — набрать домен; бэкапы не удаляются)
+#   sudo bash uninstall.sh            remove the service, nginx vhost and cron; the site folder (projects, data, .env) and backups stay
+#   sudo bash uninstall.sh --purge    same + delete the site folder, /etc/mdhub, the mdhub user and the certificate
+#                                     (asks for confirmation — type the domain; backups are not deleted)
 set -Eeuo pipefail
 DEPLOY_ENV=/etc/mdhub/deploy.env
 PURGE=0
 [ "${1-}" = --purge ] && PURGE=1
-[ "$(id -u)" = 0 ] || { echo 'Запускать от root: sudo bash uninstall.sh'; exit 1; }
-[ -f "$DEPLOY_ENV" ] || { echo "Нет $DEPLOY_ENV — MDhub ставился не через install.sh или уже снят."; exit 1; }
+[ "$(id -u)" = 0 ] || { echo 'Run as root: sudo bash uninstall.sh'; exit 1; }
+[ -f "$DEPLOY_ENV" ] || { echo "No $DEPLOY_ENV — MDhub was not installed with install.sh or has already been removed."; exit 1; }
 get() { sed -n "s/^$1=//p" "$DEPLOY_ENV" | tail -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"; }
 DOMAIN=$(get MDHUB_DOMAIN)
 SITE=$(get MDHUB_SITE_DIR)
@@ -17,13 +17,13 @@ SITE=${SITE:-/var/www/$DOMAIN}
 BACKUPS=$(get MDHUB_BACKUP_DIR)
 
 if [ "$PURGE" = 1 ]; then
-  echo "Будут удалены: $SITE (проекты, data, .env), $DEPLOY_ENV, пользователь mdhub, сертификат $DOMAIN."
-  echo "Бэкапы в ${BACKUPS:-/var/backups/mdhub} останутся."
-  read -r -p "Для подтверждения наберите домен ($DOMAIN): " ans </dev/tty
-  [ "$ans" = "$DOMAIN" ] || { echo 'Не совпало — ничего не удалено.'; exit 1; }
+  echo "This will delete: $SITE (projects, data, .env), $DEPLOY_ENV, the mdhub user and the $DOMAIN certificate."
+  echo "Backups in ${BACKUPS:-/var/backups/mdhub} will be kept."
+  read -r -p "To confirm, type the domain ($DOMAIN): " ans </dev/tty
+  [ "$ans" = "$DOMAIN" ] || { echo 'Does not match — nothing was deleted.'; exit 1; }
 fi
 
-echo '== служба'
+echo '== service'
 supervisorctl stop mdhub >/dev/null 2>&1 || true
 rm -f /etc/supervisor/conf.d/mdhub.conf
 supervisorctl reread >/dev/null 2>&1 || true
@@ -37,21 +37,21 @@ for name in "$DOMAIN"; do
   for f in "/etc/nginx/sites-available/$name" "/etc/nginx/conf.d/$name.conf"; do
     if [ -f "$f" ] && grep -qE 'mdhub-install.sh|managed-by: mdhub' "$f"; then
       rm -f "/etc/nginx/sites-enabled/$name" "$f" "$f.bak"
-      echo "удалён $f"
+      echo "removed $f"
     fi
   done
 done
 if command -v nginx >/dev/null; then nginx -t && systemctl reload nginx; fi
 
 if [ "$PURGE" = 1 ]; then
-  echo '== данные'
+  echo '== data'
   if command -v certbot >/dev/null; then certbot delete --non-interactive --cert-name "$DOMAIN" >/dev/null 2>&1 || true; fi
   rm -rf "$SITE"
   userdel mdhub 2>/dev/null || true
   rm -rf /etc/mdhub
-  echo "MDhub удалён. Бэкапы — ${BACKUPS:-/var/backups/mdhub}."
+  echo "MDhub removed. Backups — ${BACKUPS:-/var/backups/mdhub}."
 else
   echo
-  echo "MDhub снят: служба, nginx и cron убраны. Остались $SITE и $DEPLOY_ENV —"
-  echo "поставить обратно: sudo bash $SITE/app/deploy/install.sh; удалить всё: sudo bash uninstall.sh --purge"
+  echo "MDhub uninstalled: the service, nginx vhost and cron are gone. $SITE and $DEPLOY_ENV are kept —"
+  echo "reinstall: sudo bash $SITE/app/deploy/install.sh; delete everything: sudo bash uninstall.sh --purge"
 fi

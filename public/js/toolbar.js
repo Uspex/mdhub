@@ -1,8 +1,9 @@
-// Панель редактора: ряд групп — значок в скруглённом квадрате, у вставок ещё и подпись; слева выбор стиля строки
-// (обычный текст / заголовки) в рамке, справа переключатель «Разметка». Подписи прячет CSS, когда панели тесно.
+// Editor toolbar: a row of groups — an icon in a rounded square, insert buttons also get a label; on the left a line style
+// picker (plain text / headings) in a frame, on the right the «Разметка» (Markdown) toggle. CSS hides labels when cramped.
 import { h } from './dom.js';
+import { t } from './i18n.js';
 
-// Значки — линии 24×24, рисуются цветом текста кнопки. Строка — один path; массив — несколько.
+// Icons are 24×24 line drawings, drawn in the button's text color. A string is a single path; an array is several.
 const ICONS = {
   code: 'M8.5 7 3.5 12l5 5M15.5 7l5 5-5 5',
   link: ['M10 13.5a4.5 4.5 0 0 0 6.6.4l2.6-2.6a4.5 4.5 0 0 0-6.4-6.4l-1.4 1.4', 'M14 10.5a4.5 4.5 0 0 0-6.6-.4l-2.6 2.6a4.5 4.5 0 0 0 6.4 6.4l1.4-1.4'],
@@ -17,7 +18,7 @@ const ICONS = {
   spell: ['M3.5 16.5 7 7.5l3.5 9M4.8 13.3h4.4', 'M13 13.5l2.6 2.6L21 10'],
   marks: ['M3 6h18v12H3z', 'M6.5 15V9l2.5 3 2.5-3v6', 'M16.5 9v6M14.5 13l2 2 2-2'],
   chev: 'M6.5 9.5 12 15l5.5-5.5',
-  // вкладка картинки (imgview.js)
+  // image tab (imgview.js)
   fit: ['M4 9V5a1 1 0 0 1 1-1h4', 'M15 4h4a1 1 0 0 1 1 1v4', 'M20 15v4a1 1 0 0 1-1 1h-4', 'M9 20H5a1 1 0 0 1-1-1v-4'],
   swap: ['M4 8h13l-3.5-3.5', 'M20 16H7l3.5 3.5'],
   copy: ['M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z', 'M16 9V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3'],
@@ -37,45 +38,45 @@ export function icon(name) {
 }
 
 const STYLES = [
-  { level: 0, label: 'Обычный текст', cls: 'p' },
-  { level: 1, label: 'Заголовок 1', cls: 'h1' },
-  { level: 2, label: 'Заголовок 2', cls: 'h2' },
-  { level: 3, label: 'Заголовок 3', cls: 'h3' },
+  { level: 0, label: t('Plain text'), cls: 'p' },
+  { level: 1, label: t('Heading 1'), cls: 'h1' },
+  { level: 2, label: t('Heading 2'), cls: 'h2' },
+  { level: 3, label: t('Heading 3'), cls: 'h3' },
 ];
 const levelOf = (line) => { const m = /^(#{1,6})\s/.exec(line || ''); return m ? m[1].length : 0; };
 
 /**
- * Панель. run(name, ...args) — команда активного редактора; special — действия вне редактора.
- * Возвращает { update(caretInfo) } — показать, где курсор: стиль строки и оформление под ним (подсветка кнопок);
- * в ячейке таблицы (caretInfo.cell) — «Текст», а заголовки, списки и вставки блоков недоступны.
+ * Toolbar. run(name, ...args) — a command of the active editor; special — actions outside the editor.
+ * Returns { update(caretInfo) } — show where the caret is: line style and formatting under it (button highlight);
+ * in a table cell (caretInfo.cell) — «Текст» (Text), while headings, lists and block inserts are unavailable.
  */
 export function buildToolbar(el, run, special) {
   let level = 0, menu = null;
-  const keep = (e) => e.preventDefault(); // фокус остаётся в тексте
+  const keep = (e) => e.preventDefault(); // focus stays in the text
   /**
-   * Кнопка: значок (имя из ICONS или готовый элемент) в квадрате; label — подпись рядом.
-   * labelCls: '' — подпись прячется, когда панели тесно; 'l2' — прячется первой; 'keep' — видна всегда.
+   * Button: an icon (name from ICONS or a ready element) in a square; label — a caption next to it.
+   * labelCls: '' — caption hides when the toolbar is cramped; 'l2' — hides first; 'keep' — always visible.
    */
   const btn = (content, tip, fn, label = '', labelCls = '') => h('button', {
     class: `tbtn${label ? ' wide' : ''}`, type: 'button', 'data-tip': tip, 'aria-label': label || tip, onclick: fn, onmousedown: keep,
   }, h('span', { class: 'tbox' }, typeof content === 'string' ? icon(content) : content),
   label ? h('span', { class: `tlabel ${labelCls}`, text: label }) : null);
-  const marked = {}, blockOnly = []; // кнопки, подсвечиваемые оформлением под курсором; кнопки, которых нет в ячейке
+  const marked = {}, blockOnly = []; // buttons highlighted by the formatting under the caret; buttons unavailable in a table cell
   const mark = (key, b) => { marked[key] = b; b.setAttribute('aria-pressed', 'false'); return b; };
   const block = (b) => { blockOnly.push(b); return b; };
   const glyph = (tag, text) => h(tag, { class: 'tglyph', text });
   const group = (cls, ...kids) => h('div', { class: `tgroup ${cls}` }, ...kids.filter(Boolean));
 
-  // выбор стиля строки
-  // на кнопке — коротко (H1–H3, «Текст»), в меню — полные названия
+  // line style picker
+  // short on the button (H1–H3, «Текст»), full names in the menu
   const styleLabel = h('span', { class: 'tstyle-label' });
-  const styleBtn = h('button', { class: 'tstyle', type: 'button', 'data-tip': 'Стиль строки: обычный текст или заголовок', onmousedown: keep, onclick: () => (menu ? closeMenu() : openMenu()) },
+  const styleBtn = h('button', { class: 'tstyle', type: 'button', 'data-tip': t('Line style: plain text or heading'), onmousedown: keep, onclick: () => (menu ? closeMenu() : openMenu()) },
     styleLabel, icon('chev'));
   function closeMenu() { menu?.remove(); menu = null; styleBtn.classList.remove('open'); }
   function openMenu() {
     menu = h('div', { class: 'tmenu' }, STYLES.map((s) => h('div', {
       class: `tmenu-item ${s.cls}${s.level === level ? ' cur' : ''}`, text: s.label, onmousedown: keep,
-      onclick: () => { closeMenu(); if (s.level !== level) run('heading', s.level); }, // команда — переключатель: тот же уровень снял бы заголовок
+      onclick: () => { closeMenu(); if (s.level !== level) run('heading', s.level); }, // the command is a toggle: the same level would remove the heading
     })));
     document.body.append(menu);
     const r = styleBtn.getBoundingClientRect();
@@ -87,43 +88,43 @@ export function buildToolbar(el, run, special) {
   addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
   addEventListener('resize', closeMenu);
 
-  const marks = special.marks ? btn('marks', 'Разметка: показать исходный текст как есть — значки разметки, таблицы и картинки текстом', () => {
+  const marks = special.marks ? btn('marks', t('Markdown: show the source text as is — markup symbols, tables and images as text'), () => {
     special.marks.toggle(); showMarks();
-  }, 'Разметка', 'keep') : null;
+  }, t('Markdown'), 'keep') : null;
   const showMarks = () => { const on = special.marks.shown(); marks.classList.toggle('on', on); marks.setAttribute('aria-pressed', String(on)); };
   if (marks) showMarks();
-  // проверка орфографии словарями Windows (только MDhub на ПК) — та же настройка, что в «Настройках»: подсвечена — включена
-  const spell = special.spell ? btn('spell', 'Проверка орфографии', async () => {
+  // spell check with Windows dictionaries (MDhub on PC only) — the same setting as in «Настройки» (Settings): lit = on
+  const spell = special.spell ? btn('spell', t('Spell check'), async () => {
     spell.disabled = true;
     try { await special.spell.toggle(); } finally { spell.disabled = false; showSpell(); }
-  }, 'Орфография', 'l2') : null;
+  }, t('Spelling'), 'l2') : null;
   const showSpell = () => { if (!spell) return; const on = special.spell.shown(); spell.classList.toggle('cur', on); spell.setAttribute('aria-pressed', String(on)); };
 
-  const bar = h('div', { class: 'tbar', onmousedown: keep }, // щелчок мимо кнопок (и по отключённым) фокус из текста не забирает
+  const bar = h('div', { class: 'tbar', onmousedown: keep }, // a click past the buttons (or on disabled ones) does not take focus away from the text
     group('', block(styleBtn)),
     group('',
-      mark('b', btn(glyph('b', 'Ж'), 'Жирный (Ctrl+B). Подсвечен — текст под курсором жирный, нажатие снимает', () => run('wrap', '**'))),
-      mark('i', btn(glyph('i', 'К'), 'Курсив (Ctrl+I). Подсвечен — курсив под курсором, нажатие снимает', () => run('wrap', '*'))),
-      mark('s', btn(glyph('s', 'З'), 'Зачёркнутый. Подсвечен — зачёркнуто под курсором, нажатие снимает', () => run('wrap', '~~'))),
-      mark('code', btn('code', 'Код: строчный или блоком, если выделено несколько строк. Подсвечен — курсор в коде, нажатие снимает', () => run('code')))),
+      mark('b', btn(glyph('b', t('B')), t('Bold (Ctrl+B). Lit — the text at the caret is bold, a click removes it'), () => run('wrap', '**'))),
+      mark('i', btn(glyph('i', t('I')), t('Italic (Ctrl+I). Lit — italic at the caret, a click removes it'), () => run('wrap', '*'))),
+      mark('s', btn(glyph('s', t('S')), t('Strikethrough. Lit — strikethrough at the caret, a click removes it'), () => run('wrap', '~~'))),
+      mark('code', btn('code', t('Code: inline, or a block if several lines are selected. Lit — the caret is in code, a click removes it'), () => run('code')))),
     group('',
-      mark('bullet', block(btn('bullet', 'Маркированный список', () => run('list', 'bullet')))),
-      mark('ordered', block(btn('ordered', 'Нумерованный список', () => run('list', 'ordered')))),
-      mark('task', block(btn('task', 'Список с флажками', () => run('list', 'task')))),
-      mark('quote', block(btn('quote', 'Цитата', () => run('list', 'quote'))))),
+      mark('bullet', block(btn('bullet', t('Bulleted list'), () => run('list', 'bullet')))),
+      mark('ordered', block(btn('ordered', t('Numbered list'), () => run('list', 'ordered')))),
+      mark('task', block(btn('task', t('Checklist'), () => run('list', 'task')))),
+      mark('quote', block(btn('quote', t('Quote'), () => run('list', 'quote'))))),
     group('',
-      mark('link', btn('link', 'Ссылка (Ctrl+K): файл проекта — по названию, или адрес в интернете. Курсор на готовой ссылке или значок над ней — изменить её. Щелчок по ссылке — перейти', special.link, 'Ссылка')),
-      btn('image', 'Картинка из файла. Ещё способы: Ctrl+V — скопированная картинка или снимок экрана; перетащить файл мышью в текст', special.image, 'Картинка')),
+      mark('link', btn('link', t('Link (Ctrl+K): a project file by title, or a web address. Caret on an existing link or the icon above it — edit it. Click a link — follow it'), special.link, t('Link'))),
+      btn('image', t('Image from a file. Other ways: Ctrl+V — a copied image or screenshot; drag a file into the text'), special.image, t('Image'))),
     group('',
-      block(btn('table', 'Таблица', special.table, 'Таблица', 'l2')),
-      block(btn('toc', 'Оглавление папки: список ссылок на её файлы', special.toc, 'Оглавление', 'l2')),
-      block(btn('hr', 'Горизонтальная линия', () => run('hr'), 'Линия', 'l2'))),
+      block(btn('table', t('Table'), special.table, t('Table'), 'l2')),
+      block(btn('toc', t('Folder contents: a list of links to its files'), special.toc, t('Contents'), 'l2')),
+      block(btn('hr', t('Horizontal line'), () => run('hr'), t('Line'), 'l2'))),
     spell || marks ? group('end', spell, marks) : null,
   );
-  // на телефоне панель — одна строка с прокруткой (app.css); стрелки по краям показывают, что за краем есть ещё кнопки,
-  // и листают её. Видны, только когда в ту сторону есть что прокрутить; на ПК панель переносится — их нет.
+  // on a phone the toolbar is one scrolling row (app.css); arrows at the edges show there are more buttons past the edge,
+  // and scroll it. Visible only when there is more to scroll that way; on PC the toolbar wraps — no arrows.
   const more = (dir) => {
-    const b = h('button', { class: `tmore ${dir}`, type: 'button', 'aria-label': dir === 'r' ? 'Ещё кнопки' : 'Назад к началу панели', onmousedown: keep,
+    const b = h('button', { class: `tmore ${dir}`, type: 'button', 'aria-label': dir === 'r' ? t('More buttons') : t('Back to the start of the toolbar'), onmousedown: keep,
       onclick: () => bar.scrollBy({ left: (dir === 'r' ? 1 : -1) * Math.max(80, bar.clientWidth * 0.7), behavior: 'smooth' }) }, icon('chev'));
     b.hidden = true;
     return b;
@@ -140,7 +141,7 @@ export function buildToolbar(el, run, special) {
 
   const update = (c = {}) => {
     level = c.cell ? 0 : levelOf(c.text);
-    styleLabel.textContent = level ? `H${level}` : 'Текст';
+    styleLabel.textContent = level ? `H${level}` : t('Text');
     for (const [key, b] of Object.entries(marked)) { const on = !!c.marks?.has(key); b.classList.toggle('cur', on); b.setAttribute('aria-pressed', String(on)); }
     for (const b of blockOnly) b.disabled = !!c.cell;
     if (c.cell) closeMenu();

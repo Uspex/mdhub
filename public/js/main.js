@@ -1,4 +1,4 @@
-// mdhub: проекты, вкладки, сохранение, слежение за правками на диске.
+// mdhub: projects, tabs, saving, watching for edits on disk.
 import { h, $, toast, showMenu } from './dom.js';
 import { api } from './api.js';
 import { formDialog, confirmDialog, pickFile, linkDialog } from './dialogs.js';
@@ -13,19 +13,23 @@ import { openSettings, applySettings, prefs, setPref, useOwnSpell } from './sett
 import { slugify, isSlug } from './shared/slug.js';
 import { dirname, basename, stem, isInside, normalize } from './shared/paths.js';
 import { linkTo, folderToc, webHref } from './shared/links.js';
-import './sync.js'; // значок синхронизации и выход (режим server)
+import './sync.js'; // sync indicator and logout (server mode)
+import { t, tn, lang, applyDom } from './i18n.js';
+import { askLanguageOnce } from './langpick.js';
+
+applyDom(); // static markup of index.html — before the first render
 
 const SAVE_DELAY = 1200, POLL_MS = 4000;
-const CONFIG = await api.config().catch(() => ({})); // pickFolder — окно MDhub для Windows: выбор папки системным окном
+const CONFIG = await api.config().catch(() => ({})); // pickFolder — the MDhub window for Windows: folder picked with the system dialog
 const S = { projects: [], project: null, rev: '', tabs: [], active: null };
 const { createEditor, kind: editorKind } = await loadEditor();
-// значки разметки: скрыты всегда (по умолчанию) или показан исходный текст — режим «Разметка»
+// markup marks: always hidden (default) or the source text shown — the «Разметка» (Markdown) mode
 let hideMarks = localStorage.getItem('mdhub:marks') !== 'shown';
-// своя проверка орфографии — словари Windows (MDhub на ПК: сервер вызывает MDhub.exe --spell); иначе — браузер
+// our own spell check — Windows dictionaries (MDhub on PC: the server calls MDhub.exe --spell); otherwise — the browser
 const OWN_SPELL = !!CONFIG.spell && editorKind === 'codemirror';
 useOwnSpell(OWN_SPELL);
 
-// «Показывать все файлы»: папки без md и прочие файлы в дереве (по умолчанию — только md и папки с ними)
+// «Показывать все файлы» (Show all files): folders without md and other files in the tree (default: md only)
 let showAll = localStorage.getItem('mdhub:allfiles') === '1';
 const tree = createTree($('#tree'), {
   open: (node) => (node.type === 'asset' ? openAsset(node) : openFile(node.path)),
@@ -33,15 +37,15 @@ const tree = createTree($('#tree'), {
   move: moveNode,
   key: (node, what) => (what === 'rename' ? renameTitle(node) : removeNode(node)),
 });
-const tab = (path = S.active) => S.tabs.find((t) => t.path === path);
-const isImgTab = (t) => t?.ed.kind === 'image';
-/** Активная вкладка, если это документ (а не картинка): в неё вставляют ссылки, таблицы, оглавление. */
-const docTab = () => { const t = tab(); return t && !isImgTab(t) ? t : null; };
+const tab = (path = S.active) => S.tabs.find((x) => x.path === path);
+const isImgTab = (x) => x?.ed.kind === 'image';
+/** The active tab if it is a document (not an image): links, tables and the table of contents are inserted into it. */
+const docTab = () => { const x = tab(); return x && !isImgTab(x) ? x : null; };
 const projectTitle = () => S.projects.find((p) => p.id === S.project)?.title ?? '';
 const fail = (e) => toast(e.message, true);
-// демо: всё, кроме правки текста, недоступно — подсказка вместо окна, которое ничего не сохранит
+// demo: everything except text editing is unavailable — a hint instead of a dialog that would save nothing
 
-// ---------- проекты ----------
+// ---------- projects ----------
 async function loadProjects(selectId) {
   S.projects = (await api.projects()).projects;
   const want = selectId ?? localStorage.getItem('mdhub:project');
@@ -50,15 +54,15 @@ async function loadProjects(selectId) {
 }
 async function loadProject(id) {
   await flushAll();
-  for (const t of S.tabs) t.ed.el.remove();
+  for (const x of S.tabs) x.ed.el.remove();
   S.tabs = []; S.active = null; S.project = id; S.rev = '';
   projectMenu.render();
   document.title = id ? `${projectTitle()} — MDhub` : 'MDhub';
-  if (!id) { tree.set(null, ''); $('#tree').replaceChildren(h('div', { class: 'tree-empty', text: 'Проектов нет. Откройте список проектов слева вверху и выберите «Открыть…».' })); renderTabs(); return; }
+  if (!id) { tree.set(null, ''); $('#tree').replaceChildren(h('div', { class: 'tree-empty', text: t('No projects. Open the project list at the top left and choose "Open…".') })); renderTabs(); return; }
   localStorage.setItem('mdhub:project', id);
-  // сохранённые вкладки читаем до первой отрисовки: она перезаписывает их текущим (пустым) набором
+  // saved tabs are read before the first render: it overwrites them with the current (empty) set
   let session = {};
-  try { session = JSON.parse(localStorage.getItem(`mdhub:tabs:${id}`) || '{}'); } catch { /* нет сохранённых вкладок */ }
+  try { session = JSON.parse(localStorage.getItem(`mdhub:tabs:${id}`) || '{}'); } catch { /* no saved tabs */ }
   try { await refreshTree(); } catch (e) { tree.set(null, id); fail(e); renderTabs(); return; }
   for (const p of session.paths || []) if (tree.node(p) || isImage(p)) await openFile(p, false);
   if (session.active && tab(session.active)) activate(session.active);
@@ -70,46 +74,46 @@ async function refreshTree() {
   S.rev = r.rev;
   tree.set(r.tree, S.project);
   if (leftMode === 'find') finder.refresh();
-  for (const t of S.tabs) {
-    const node = tree.node(t.path);
-    // картинки в дереве — только в режиме «все файлы»; без него её пропажу видит опрос (poll), а не дерево
-    if (isImgTab(t) && !showAll) continue;
-    t.gone = !node;
-    if (node) t.title = node.title;
+  for (const x of S.tabs) {
+    const node = tree.node(x.path);
+    // images are in the tree only in "all files" mode; otherwise their disappearance is caught by poll, not the tree
+    if (isImgTab(x) && !showAll) continue;
+    x.gone = !node;
+    if (node) x.title = node.title;
   }
   renderTabs();
   return true;
 }
 async function newProject() {
-  // локально на Windows папка выбирается системным окном (MDhub.exe), дальше — то же окно с готовым путём и названием
+  // locally on Windows the folder comes from the system dialog (MDhub.exe), then the same dialog with path and title filled
   let picked = null;
   if (CONFIG.pickFolder) {
     try { picked = await api.pickFolder(); } catch (e) { fail(e); }
-    if (picked && !picked.path) return; // выбор отменён
-    if (picked?.project) { toast('Эта папка уже подключена'); await loadProjects(picked.project); return; }
+    if (picked && !picked.path) return; // selection cancelled
+    if (picked?.project) { toast(t('This folder is already connected')); await loadProjects(picked.project); return; }
   }
   const v = await formDialog({
-    title: 'Проект', okLabel: 'Подключить',
-    fields: [{ name: 'title', label: 'Название', placeholder: 'Мои заметки', value: picked?.title ?? '' },
-      { name: 'root', label: 'Папка с документами', placeholder: 'C:\\project\\Game\\MyGame\\docs', value: picked?.path ?? '', hint: 'Полный путь. Существующая папка подключается как есть; если папки нет — предложу создать.' }],
+    title: t('Project'), okLabel: t('Connect'),
+    fields: [{ name: 'title', label: t('Title'), placeholder: t('My notes'), value: picked?.title ?? '' },
+      { name: 'root', label: t('Documents folder'), placeholder: 'D:\\Docs\\MyProject', value: picked?.path ?? '', hint: t('Full path. An existing folder is connected as is; if there is no such folder, I will offer to create it.') }],
   });
   if (!v) return;
   try {
     let p;
     try { p = await api.addProject(v); } catch (e) {
       if (!e.data?.missing) throw e;
-      if (!(await confirmDialog({ title: 'Папки нет', text: `Создать папку ${v.root}?`, okLabel: 'Создать' }))) return;
+      if (!(await confirmDialog({ title: t('Folder not found'), text: t('Create folder {root}?', { root: v.root }), okLabel: t('Create') }))) return;
       p = await api.addProject({ ...v, create: true });
     }
     await loadProjects(p.id);
   } catch (e) { fail(e); }
 }
 async function renameProject(p) {
-  const v = await formDialog({ title: 'Название проекта', fields: [{ name: 'title', label: 'Название', value: p.title }] });
+  const v = await formDialog({ title: t('Project title'), fields: [{ name: 'title', label: t('Title'), value: p.title }] });
   if (v?.title) { try { await api.renameProject(p.id, v.title); await loadProjects(S.project); } catch (ex) { fail(ex); } }
 }
 async function removeProject(p) {
-  if (!(await confirmDialog({ title: 'Убрать проект', text: `«${p.title}» исчезнет из списка. Файлы в ${p.root} останутся на диске.`, okLabel: 'Убрать', danger: true }))) return;
+  if (!(await confirmDialog({ title: t('Remove project'), text: t('"{title}" will disappear from the list. The files in {root} will stay on disk.', { title: p.title, root: p.root }), okLabel: t('Remove'), danger: true }))) return;
   try {
     await api.removeProject(p.id);
     if (p.id === S.project) { localStorage.removeItem('mdhub:project'); await loadProjects(); }
@@ -122,49 +126,49 @@ const projectMenu = createProjectMenu($('#btn-projects'), {
   rename: renameProject, remove: removeProject, copy: (p) => copy(p.root),
   version: () => versionLabel,
 });
-// версия внизу списка проектов; обновляется при каждом открытии списка (сборка поднимает номер без перезапуска)
+// version at the bottom of the project list; refreshed on every list open (a build bumps the number without a restart)
 let versionLabel = '';
-const loadVersion = () => api.config().then((c) => { versionLabel = c.version ? `MDhub ${c.version} · сборка ${c.build}${c.dirty ? ' · есть правки не в git' : ''}` : ''; }).catch(() => {});
+const loadVersion = () => api.config().then((c) => { versionLabel = c.version ? `${t('MDhub {version} · build {build}', { version: c.version, build: c.build })}${c.dirty ? ` · ${t('has changes not in git')}` : ''}` : ''; }).catch(() => {});
 loadVersion();
 $('#btn-projects').addEventListener('pointerdown', loadVersion);
 
-// ---------- вкладки ----------
+// ---------- tabs ----------
 function saveSession() {
-  if (S.project) localStorage.setItem(`mdhub:tabs:${S.project}`, JSON.stringify({ paths: S.tabs.map((t) => t.path), active: S.active }));
+  if (S.project) localStorage.setItem(`mdhub:tabs:${S.project}`, JSON.stringify({ paths: S.tabs.map((x) => x.path), active: S.active }));
 }
 function renderTabs() {
-  $('#tabs').replaceChildren(...S.tabs.map((t) => {
-    const el = h('div', { class: `tab${t.path === S.active ? ' active' : ''}${t.dirty ? ' dirty' : ''}${t.gone ? ' gone' : ''}`, 'data-tip': t.path, onclick: () => activate(t.path) },
-      h('span', { class: `ico ${isImgTab(t) ? 'img' : 'md'}` }), h('span', { class: 't', text: t.title }), h('span', { class: 'dot' }),
-      h('span', { class: 'x', text: '×', onclick: (e) => { e.stopPropagation(); closeTab(t.path); } }));
-    el.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); closeTab(t.path); } };
+  $('#tabs').replaceChildren(...S.tabs.map((x) => {
+    const el = h('div', { class: `tab${x.path === S.active ? ' active' : ''}${x.dirty ? ' dirty' : ''}${x.gone ? ' gone' : ''}`, 'data-tip': x.path, onclick: () => activate(x.path) },
+      h('span', { class: `ico ${isImgTab(x) ? 'img' : 'md'}` }), h('span', { class: 't', text: x.title }), h('span', { class: 'dot' }),
+      h('span', { class: 'x', text: '×', onclick: (e) => { e.stopPropagation(); closeTab(x.path); } }));
+    el.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); closeTab(x.path); } };
     return el;
   }));
   $('#tabs .tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   $('#btn-tabs').hidden = S.tabs.length < 2;
   $('#btn-tabs').textContent = S.tabs.length;
-  for (const t of S.tabs) t.ed.el.hidden = t.path !== S.active;
+  for (const x of S.tabs) x.ed.el.hidden = x.path !== S.active;
   tab()?.ed.shown();
   $('#empty').hidden = !!S.active;
-  $('#toolbar').hidden = !S.active || isImgTab(tab()); // у вкладки картинки своя панель
-  tree.setTabs(S.tabs.map((t) => t.path), S.active, S.tabs.filter((t) => t.dirty).map((t) => t.path));
+  $('#toolbar').hidden = !S.active || isImgTab(tab()); // an image tab has its own toolbar
+  tree.setTabs(S.tabs.map((x) => x.path), S.active, S.tabs.filter((x) => x.dirty).map((x) => x.path));
   renderNotice(); renderStatus(); saveSession();
 }
 const narrow = () => innerWidth <= 760;
 function showTree(on) { $('#app').classList.toggle('no-tree', !on); }
-/** Смахивание пальцем по элементу: fn(dx, dy) по отпусканию; true из fn — жест принят. */
+/** Finger swipe on an element: fn(dx, dy) on release; true from fn — gesture accepted. */
 function swipe(el, fn) {
   let x = 0, y = 0, id = null;
-  el.addEventListener('touchstart', (e) => { const t = e.changedTouches[0]; ({ clientX: x, clientY: y, identifier: id } = t); }, { passive: true });
+  el.addEventListener('touchstart', (e) => { const p = e.changedTouches[0]; ({ clientX: x, clientY: y, identifier: id } = p); }, { passive: true });
   el.addEventListener('touchend', (e) => {
-    const t = [...e.changedTouches].find((c) => c.identifier === id);
-    if (t) fn(t.clientX - x, t.clientY - y);
+    const p = [...e.changedTouches].find((c) => c.identifier === id);
+    if (p) fn(p.clientX - x, p.clientY - y);
     id = null;
   }, { passive: true });
 }
 function activate(path, focus = true) {
   S.active = path;
-  if (tab(path) && !isImgTab(tab(path))) S.lastDoc = path; // куда «Вставить в документ» с вкладки картинки
+  if (tab(path) && !isImgTab(tab(path))) S.lastDoc = path; // target for «Вставить в документ» (Insert into document) from an image tab
   renderTabs();
   if (focus && !narrow()) tab()?.ed.focus();
 }
@@ -173,118 +177,118 @@ async function openFile(path, show = true) {
   if (isImage(path)) return openImage(path, show);
   let doc;
   try { doc = await api.file(S.project, path); } catch (e) { fail(e); return; }
-  const t = { path, title: tree.node(path)?.title ?? stem(basename(path)), hash: doc.hash, eol: doc.eol, saved: doc.content, dirty: false, gone: false, conflict: false, saving: null, timer: 0 };
-  t.ed = createEditor(doc.content, { change: () => onChange(t), caret: renderStatus, linkFile, hideMarks: () => hideMarks, spell: OWN_SPELL ? (words) => api.spell(words) : null, openLink: (url) => openLink(t, url), imageUrl: (src) => imageUrl(t, src), pasteImages: (files, block) => insertImages(t, files, block),
-    imageCaption, replaceImage: () => replaceImage(t), openImage: openImageUrl });
-  t.ed.el.hidden = true;
-  $('#editors').append(t.ed.el);
-  S.tabs.push(t);
+  const d = { path, title: tree.node(path)?.title ?? stem(basename(path)), hash: doc.hash, eol: doc.eol, saved: doc.content, dirty: false, gone: false, conflict: false, saving: null, timer: 0 };
+  d.ed = createEditor(doc.content, { change: () => onChange(d), caret: renderStatus, linkFile, hideMarks: () => hideMarks, spell: OWN_SPELL ? (words) => api.spell(words) : null, openLink: (url) => openLink(d, url), imageUrl: (src) => imageUrl(d, src), pasteImages: (files, block) => insertImages(d, files, block),
+    imageCaption, replaceImage: () => replaceImage(d), openImage: openImageUrl });
+  d.ed.el.hidden = true;
+  $('#editors').append(d.ed.el);
+  S.tabs.push(d);
   if (show) { activate(path); if (narrow()) showTree(false); } else renderTabs();
 }
-/** Картинка — вкладкой, как документ: просмотр с масштабом и действия с файлом на своей панели (imgview.js). */
+/** An image opens as a tab, like a document: a zoomable view and file actions on its own toolbar (imgview.js). */
 async function openImage(path, show = true) {
   const name = basename(path);
-  const t = { path, title: name, hash: null, eol: '', saved: '', dirty: false, gone: false, conflict: false, saving: null, timer: 0 };
-  t.ed = createImageTab(fileUrl(path), name, {
-    info: () => { if (tab() === t) renderStatus(); },
-    copy: () => copy(t.path),
-    insert: () => insertImageLink(t),
-    replace: () => replaceImageFile(t),
-    remove: () => removeNode({ type: 'asset', name: basename(t.path), title: basename(t.path), path: t.path }),
+  const im = { path, title: name, hash: null, eol: '', saved: '', dirty: false, gone: false, conflict: false, saving: null, timer: 0 };
+  im.ed = createImageTab(fileUrl(path), name, {
+    info: () => { if (tab() === im) renderStatus(); },
+    copy: () => copy(im.path),
+    insert: () => insertImageLink(im),
+    replace: () => replaceImageFile(im),
+    remove: () => removeNode({ type: 'asset', name: basename(im.path), title: basename(im.path), path: im.path }),
   });
-  api.stat(S.project, path).then((r) => { t.hash = r.hash; }).catch(() => {});
-  t.ed.el.hidden = true;
-  $('#editors').append(t.ed.el);
-  S.tabs.push(t);
+  api.stat(S.project, path).then((r) => { im.hash = r.hash; }).catch(() => {});
+  im.ed.el.hidden = true;
+  $('#editors').append(im.ed.el);
+  S.tabs.push(im);
   if (show) { activate(path); if (narrow()) showTree(false); } else renderTabs();
 }
-/** Ссылка на картинку — в последний открытый документ отдельным абзацем у курсора; подпись — имя файла. */
+/** Link to an image — into the last opened document as a separate paragraph at the caret; caption — the file name. */
 function insertImageLink(img) {
-  // документ, где были последним; после перезагрузки — последний открытый из вкладок
-  // (tab() без пути вернул бы активную вкладку — саму картинку)
+  // the document visited last; after a reload — the last opened one among the tabs
+  // (tab() without a path would return the active tab — the image itself)
   const d = (S.lastDoc && tab(S.lastDoc)) || S.tabs.filter((x) => !isImgTab(x)).pop();
-  if (!d) return toast('Откройте документ, в который вставить картинку, и вернитесь на эту вкладку.', true);
+  if (!d) return toast(t('Open the document to insert the image into, then come back to this tab.'), true);
   d.ed.cmd('block', `![${basename(img.path).replace(/\.[^.]+$/, '').replace(/[[\]\\|]+/g, ' ')}](${linkTo(d.path, img.path)})`);
   activate(d.path);
-  toast(`Вставлено в «${d.title}»`);
+  toast(t('Inserted into "{title}"', { title: d.title }));
 }
-/** «Заменить»: другой файл картинки того же вида под тем же именем — ссылки в документах остаются. */
-async function replaceImageFile(t) {
+/** «Заменить» (Replace): another image file of the same type under the same name — links in documents stay intact. */
+async function replaceImageFile(im) {
   const [file] = await pickImages(false);
   if (!file) return;
-  if (file.size > IMAGE_MAX) return toast(`Картинка «${file.name}» больше 15 МБ.`, true);
-  setStatus('Загрузка картинки…');
+  if (file.size > IMAGE_MAX) return toast(t('Image "{name}" is larger than 15 MB.', { name: file.name }), true);
+  setStatus(t('Uploading image…'));
   try {
-    const r = await api.replaceImage(S.project, t.path, await toBase64(file));
-    t.hash = r.hash;
-    await t.ed.reload(fileUrl(t.path));
-    setStatus('Картинка заменена');
+    const r = await api.replaceImage(S.project, im.path, await toBase64(file));
+    im.hash = r.hash;
+    await im.ed.reload(fileUrl(im.path));
+    setStatus(t('Image replaced'));
   } catch (e) { setStatus(''); fail(e); }
 }
 async function closeTab(path) {
-  const t = tab(path);
-  if (!t) return;
-  if (t.dirty && !t.gone && !t.conflict) await save(t);
-  if (t.dirty && !(await confirmDialog({ title: 'Несохранённые правки', text: `Правки в «${t.title}» не сохранены и будут потеряны. Закрыть вкладку?`, okLabel: 'Закрыть', danger: true }))) return;
-  clearTimeout(t.timer);
-  const i = S.tabs.indexOf(t);
+  const x = tab(path);
+  if (!x) return;
+  if (x.dirty && !x.gone && !x.conflict) await save(x);
+  if (x.dirty && !(await confirmDialog({ title: t('Unsaved edits'), text: t('Changes in "{title}" are not saved and will be lost. Close the tab?', { title: x.title }), okLabel: t('Close'), danger: true }))) return;
+  clearTimeout(x.timer);
+  const i = S.tabs.indexOf(x);
   S.tabs.splice(i, 1);
-  t.ed.el.remove();
-  t.ed.destroy?.();
+  x.ed.el.remove();
+  x.ed.destroy?.();
   if (S.active === path) S.active = (S.tabs[i] ?? S.tabs[i - 1])?.path ?? null;
   renderTabs();
 }
 
-// ---------- сохранение ----------
-function onChange(t) {
-  const dirty = t.ed.value !== t.saved;
-  if (dirty !== t.dirty) { t.dirty = dirty; renderTabs(); } else renderStatus();
-  clearTimeout(t.timer);
-  if (dirty && !t.conflict && !t.gone) t.timer = setTimeout(() => save(t), SAVE_DELAY);
+// ---------- saving ----------
+function onChange(x) {
+  const dirty = x.ed.value !== x.saved;
+  if (dirty !== x.dirty) { x.dirty = dirty; renderTabs(); } else renderStatus();
+  clearTimeout(x.timer);
+  if (dirty && !x.conflict && !x.gone) x.timer = setTimeout(() => save(x), SAVE_DELAY);
 }
-function save(t) {
-  if (t.saving) return t.saving.then(() => (t.dirty && !t.conflict && !t.gone ? save(t) : undefined));
-  clearTimeout(t.timer);
-  if (!t.dirty || t.conflict || t.gone) return Promise.resolve();
-  const content = t.ed.value;
-  setStatus('Сохранение…');
-  t.saving = api.save(S.project, t.path, content, t.hash).then((r) => {
-    t.hash = r.hash; t.saved = content;
-    setStatus(`Сохранено ${new Date().toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}`);
+function save(x) {
+  if (x.saving) return x.saving.then(() => (x.dirty && !x.conflict && !x.gone ? save(x) : undefined));
+  clearTimeout(x.timer);
+  if (!x.dirty || x.conflict || x.gone) return Promise.resolve();
+  const content = x.ed.value;
+  setStatus(t('Saving…'));
+  x.saving = api.save(S.project, x.path, content, x.hash).then((r) => {
+    x.hash = r.hash; x.saved = content;
+    setStatus(t('Saved {time}', { time: new Date().toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }) }));
     if (leftMode === 'find') finder.refresh();
   }).catch((e) => {
-    if (e.status === 409) { if (e.data?.gone) t.gone = true; else t.conflict = true; setStatus('Не сохранено: файл изменён на диске', true); }
-    else { setStatus(`Не сохранено: ${e.message}`, true); t.timer = setTimeout(() => save(t), 5000); }
+    if (e.status === 409) { if (e.data?.gone) x.gone = true; else x.conflict = true; setStatus(t('Not saved: the file was changed on disk'), true); }
+    else { setStatus(t('Not saved: {error}', { error: e.message }), true); x.timer = setTimeout(() => save(x), 5000); }
   }).finally(() => {
-    t.saving = null;
-    t.dirty = t.ed.value !== t.saved;
+    x.saving = null;
+    x.dirty = x.ed.value !== x.saved;
     renderTabs();
-    if (t.dirty && !t.conflict && !t.gone && !t.timer) t.timer = setTimeout(() => save(t), SAVE_DELAY);
+    if (x.dirty && !x.conflict && !x.gone && !x.timer) x.timer = setTimeout(() => save(x), SAVE_DELAY);
   });
-  return t.saving;
+  return x.saving;
 }
-const flushAll = () => Promise.all(S.tabs.map((t) => save(t)));
+const flushAll = () => Promise.all(S.tabs.map((x) => save(x)));
 function setStatus(text, warn = false) { const el = $('#save-status'); el.textContent = text; el.classList.toggle('warn', warn); }
 
 function renderNotice() {
-  const t = tab(), el = $('#notice');
-  if (!t || !(t.conflict || t.gone)) { el.hidden = true; return; }
+  const x = tab(), el = $('#notice');
+  if (!x || !(x.conflict || x.gone)) { el.hidden = true; return; }
   el.hidden = false;
-  if (t.gone && isImgTab(t)) {
-    el.replaceChildren(h('span', { class: 'msg', text: 'Файла картинки больше нет на диске: его удалили или переместили мимо MDhub.' }),
-      h('button', { class: 'tb', text: 'Закрыть вкладку', onclick: () => closeTab(t.path) }));
-  } else if (t.gone) {
-    el.replaceChildren(h('span', { class: 'msg', text: 'Файла больше нет на диске: его удалили или переместили мимо MDhub. Текст во вкладке сохранить некуда.' }),
-      h('button', { class: 'tb', text: 'Скопировать текст', onclick: () => copy(t.ed.value) }), h('button', { class: 'tb', text: 'Закрыть вкладку', onclick: () => { t.dirty = false; closeTab(t.path); } }));
+  if (x.gone && isImgTab(x)) {
+    el.replaceChildren(h('span', { class: 'msg', text: t('The image file is no longer on disk: it was deleted or moved outside MDhub.') }),
+      h('button', { class: 'tb', text: t('Close tab'), onclick: () => closeTab(x.path) }));
+  } else if (x.gone) {
+    el.replaceChildren(h('span', { class: 'msg', text: t('The file is no longer on disk: it was deleted or moved outside MDhub. The text in the tab has nowhere to be saved.') }),
+      h('button', { class: 'tb', text: t('Copy text'), onclick: () => copy(x.ed.value) }), h('button', { class: 'tb', text: t('Close tab'), onclick: () => { x.dirty = false; closeTab(x.path); } }));
   } else {
-    el.replaceChildren(h('span', { class: 'msg', text: 'Файл изменили на диске, пока здесь были несохранённые правки.' }),
-      h('button', { class: 'tb', text: 'Взять с диска', onclick: () => reload(t) }),
-      h('button', { class: 'tb accent', text: 'Сохранить мою версию', onclick: async () => {
-        try { t.hash = (await api.stat(S.project, t.path)).hash; t.conflict = false; await save(t); renderTabs(); } catch (e) { fail(e); }
+    el.replaceChildren(h('span', { class: 'msg', text: t('The file was changed on disk while there were unsaved edits here.') }),
+      h('button', { class: 'tb', text: t('Take from disk'), onclick: () => reload(x) }),
+      h('button', { class: 'tb accent', text: t('Save my version'), onclick: async () => {
+        try { x.hash = (await api.stat(S.project, x.path)).hash; x.conflict = false; await save(x); renderTabs(); } catch (e) { fail(e); }
       } }));
   }
 }
-// путь файла «хлебными крошками»: названия папок и файла из дерева, где их нет — имя с диска
+// file path as breadcrumbs: folder and file titles from the tree, the on-disk name where there is none
 function crumbs(path) {
   const parts = path.split('/'), out = [];
   parts.forEach((p, i) => {
@@ -296,68 +300,68 @@ function crumbs(path) {
   return h('span', { class: 'path', 'data-tip': path }, ...out);
 }
 function renderStatus() {
-  const t = tab(), el = $('#statusbar'), cr = $('#crumbs'); // путь файла — над текстом, остальное — в строке состояния
-  cr.hidden = !t;
-  if (!t) { cr.replaceChildren(); el.replaceChildren(h('span', { text: S.project ? `${tree.files().length} файлов` : '' })); return; }
-  const img = isImgTab(t), c = t.ed.caretInfo;
+  const x = tab(), el = $('#statusbar'), cr = $('#crumbs'); // file path goes above the text, the rest — into the status bar
+  cr.hidden = !x;
+  if (!x) { cr.replaceChildren(); el.replaceChildren(h('span', { text: S.project ? tn(tree.files().length, '{n} file', '{n} files') : '' })); return; }
+  const img = isImgTab(x), c = x.ed.caretInfo;
   if (!img) toolbar.update(c);
-  if (cr.firstChild?.dataset.tip !== t.path || cr.dataset.rev !== S.rev) {
+  if (cr.firstChild?.dataset.tip !== x.path || cr.dataset.rev !== S.rev) {
     cr.dataset.rev = S.rev;
-    // рядом с путём — скопировать адрес файла от корня проекта (как «Скопировать путь» в меню дерева)
-    const path = t.path, btn = h('button', { class: 'tb icon crumb-copy', 'data-tip': 'Скопировать адрес файла от корня проекта', 'aria-label': 'Скопировать адрес файла', onclick: () => copy(path) }, h('span', { class: 'ico copy' }));
+    // next to the path — copy the file address from the project root (like «Скопировать путь» (Copy path) in the tree menu)
+    const path = x.path, btn = h('button', { class: 'tb icon crumb-copy', 'data-tip': t('Copy the file address from the project root'), 'aria-label': t('Copy the file address'), onclick: () => copy(path) }, h('span', { class: 'ico copy' }));
     cr.replaceChildren(crumbs(path), btn);
   }
-  if (img) return el.replaceChildren(h('span', { text: t.ed.info }), h('span', { text: basename(t.path).split('.').pop().toUpperCase() }));
-  el.replaceChildren(h('span', { text: c.cell ? `стр. ${c.line}, ячейка ${c.cell.c + 1}, поз. ${c.col}` : `стр. ${c.line}, поз. ${c.col}` }), h('span', { text: `${t.ed.value.length} зн.` }), h('span', { text: t.eol }));
+  if (img) return el.replaceChildren(h('span', { text: x.ed.info }), h('span', { text: basename(x.path).split('.').pop().toUpperCase() }));
+  el.replaceChildren(h('span', { text: c.cell ? t('Ln {line}, cell {cell}, col {col}', { line: c.line, cell: c.cell.c + 1, col: c.col }) : t('Ln {line}, col {col}', { line: c.line, col: c.col }) }), h('span', { text: t('{n} chars', { n: x.ed.value.length }) }), h('span', { text: x.eol }));
 }
-async function reload(t) {
-  if (isImgTab(t)) { t.gone = false; await t.ed.reload(fileUrl(t.path)); renderTabs(); return; }
+async function reload(x) {
+  if (isImgTab(x)) { x.gone = false; await x.ed.reload(fileUrl(x.path)); renderTabs(); return; }
   try {
-    const doc = await api.file(S.project, t.path);
-    t.hash = doc.hash; t.eol = doc.eol; t.saved = doc.content; t.conflict = false; t.gone = false;
-    t.ed.reset(doc.content);
-    t.dirty = false;
+    const doc = await api.file(S.project, x.path);
+    x.hash = doc.hash; x.eol = doc.eol; x.saved = doc.content; x.conflict = false; x.gone = false;
+    x.ed.reset(doc.content);
+    x.dirty = false;
     renderTabs();
   } catch (e) { fail(e); }
 }
 
-// ---------- правки на диске мимо редактора (агенты, другие программы) ----------
+// ---------- edits on disk bypassing the editor (agents, other programs) ----------
 let polling = false;
 async function poll() {
   if (polling || !S.project || document.hidden) return;
   polling = true;
   try {
     await refreshTree();
-    const t = tab();
-    if (t && !t.saving && !t.conflict) {
-      const { hash } = await api.stat(S.project, t.path);
-      if (t.saving || tab() !== t) return;
-      if (hash == null) { if (!t.gone) { t.gone = true; renderTabs(); } }
-      else if (isImgTab(t)) { if (hash !== t.hash || t.gone) { t.hash = hash; await reload(t); } } // картинку поменяли на диске
-      else if (hash !== t.hash) { if (t.dirty) { t.conflict = true; clearTimeout(t.timer); renderTabs(); } else await reload(t); }
+    const x = tab();
+    if (x && !x.saving && !x.conflict) {
+      const { hash } = await api.stat(S.project, x.path);
+      if (x.saving || tab() !== x) return;
+      if (hash == null) { if (!x.gone) { x.gone = true; renderTabs(); } }
+      else if (isImgTab(x)) { if (hash !== x.hash || x.gone) { x.hash = hash; await reload(x); } } // the image was changed on disk
+      else if (hash !== x.hash) { if (x.dirty) { x.conflict = true; clearTimeout(x.timer); renderTabs(); } else await reload(x); }
     }
-  } catch { /* сервер недоступен — попробуем в следующий раз */ } finally { polling = false; }
+  } catch { /* server unavailable — we'll try next time */ } finally { polling = false; }
 }
 
-// ---------- действия над деревом ----------
-async function copy(text) { try { await navigator.clipboard.writeText(text); toast('Скопировано'); } catch { toast('Не удалось скопировать', true); } }
+// ---------- tree actions ----------
+async function copy(text) { try { await navigator.clipboard.writeText(text); toast(t('Copied')); } catch { toast(t('Could not copy'), true); } }
 
 async function newItem(kind, dir = tree.currentDir()) {
-  const what = kind === 'file' ? 'Новый файл' : 'Новая папка';
+  const what = kind === 'file' ? t('New file') : t('New folder');
   let touched = false;
   const v = await formDialog({
-    title: what, okLabel: 'Создать',
-    fields: [{ name: 'title', label: 'Название', placeholder: kind === 'file' ? 'Основной цикл' : 'Игровой дизайн' },
-      { name: 'slug', label: 'Имя на диске (слаг)', hint: '' }],
+    title: what, okLabel: t('Create'),
+    fields: [{ name: 'title', label: t('Title'), placeholder: kind === 'file' ? t('Core loop') : t('Game design') },
+      { name: 'slug', label: t('Name on disk (slug)'), hint: '' }],
     onInput: (vals, inputs, changed, hints) => {
       if (changed === 'slug') touched = inputs.slug.value !== '';
       if (!touched) inputs.slug.value = vals.title ? slugify(vals.title) : '';
       const s = inputs.slug.value.trim();
-      hints.slug.textContent = s ? `${dir ? dir + '/' : ''}${s}${kind === 'file' ? '.md' : ''}` : 'Заполнится транслитом названия. Занятое имя получит номер.';
+      hints.slug.textContent = s ? `${dir ? dir + '/' : ''}${s}${kind === 'file' ? '.md' : ''}` : t('Filled in with a transliteration of the title. A taken name gets a number.');
     },
     submit: async (vals) => {
-      if (!vals.title) throw new Error('Введите название.');
-      if (touched && !isSlug(vals.slug)) throw new Error('Слаг: только латиница в нижнем регистре, цифры и «_».');
+      if (!vals.title) throw new Error(t('Enter a title.'));
+      if (touched && !isSlug(vals.slug)) throw new Error(t('Slug: lowercase Latin letters, digits and "_" only.'));
       return api.create(S.project, dir, vals.title, kind, touched ? vals.slug : undefined);
     },
   });
@@ -369,30 +373,30 @@ async function newItem(kind, dir = tree.currentDir()) {
 
 async function renameTitle(node) {
   const v = await formDialog({
-    title: node.type === 'dir' ? 'Название папки' : 'Название файла', okLabel: 'Сохранить',
-    fields: [{ name: 'title', label: 'Название', value: node.titled ? node.title : '', placeholder: node.title, hint: `На диске останется ${node.path}. Пустое название — показывать имя с диска.` }],
+    title: node.type === 'dir' ? t('Folder title') : t('File title'), okLabel: t('Save'),
+    fields: [{ name: 'title', label: t('Title'), value: node.titled ? node.title : '', placeholder: node.title, hint: t('On disk it stays {path}. An empty title shows the name from disk.', { path: node.path }) }],
     submit: (vals) => api.title(S.project, node.path, vals.title),
   });
   if (v) await refreshTree();
 }
 
-/** После перемещения: вкладки получают новые пути, а тексты перечитываются — сервер мог переписать в них ссылки. */
+/** After a move: tabs get the new paths, and texts are re-read — the server may have rewritten links in them. */
 async function afterMove(from, to) {
   await refreshTree();
-  for (const t of S.tabs) {
-    if (isInside(t.path, from)) { const was = t.path; t.path = to + t.path.slice(from.length); if (S.active === was) S.active = t.path; }
-    t.gone = !tree.node(t.path);
-    if (!t.gone) { t.title = tree.node(t.path).title; if (!t.dirty) await reload(t); }
+  for (const x of S.tabs) {
+    if (isInside(x.path, from)) { const was = x.path; x.path = to + x.path.slice(from.length); if (S.active === was) S.active = x.path; }
+    x.gone = !tree.node(x.path);
+    if (!x.gone) { x.title = tree.node(x.path).title; if (!x.dirty) await reload(x); }
   }
   renderTabs();
 }
 async function changeSlug(node) {
   const isDir = node.type === 'dir', cur = stem(node.name);
   const v = await formDialog({
-    title: 'Имя на диске (слаг)', okLabel: 'Переименовать',
-    fields: [{ name: 'slug', label: `Слаг для «${node.title}»`, value: cur, hint: 'Ссылки на этот ' + (isDir ? 'раздел' : 'файл') + ' во всех документах проекта будут переписаны.' }],
+    title: t('Name on disk (slug)'), okLabel: t('Rename'),
+    fields: [{ name: 'slug', label: t('Slug for "{title}"', { title: node.title }), value: cur, hint: isDir ? t('Links to this section in all project documents will be rewritten.') : t('Links to this file in all project documents will be rewritten.') }],
     submit: async (vals) => {
-      if (!isSlug(vals.slug)) throw new Error('Слаг: только латиница в нижнем регистре, цифры и «_».');
+      if (!isSlug(vals.slug)) throw new Error(t('Slug: lowercase Latin letters, digits and "_" only.'));
       if (vals.slug === cur) return { path: node.path, rewritten: 0 };
       await flushAll();
       return api.move(S.project, node.path, dirname(node.path), { slug: vals.slug });
@@ -401,7 +405,7 @@ async function changeSlug(node) {
   if (!v || v.path === node.path) return;
   await afterMove(node.path, v.path);
   tree.select(v.path);
-  toast(v.rewritten ? `Переименовано. Ссылки переписаны в ${v.rewritten} файл.` : 'Переименовано.');
+  toast(v.rewritten ? tn(v.rewritten, 'Renamed. Links rewritten in {n} file.', 'Renamed. Links rewritten in {n} files.') : t('Renamed.'));
 }
 async function moveNode(node, toDir, order) {
   try {
@@ -409,32 +413,36 @@ async function moveNode(node, toDir, order) {
     const r = await api.move(S.project, node.path, toDir, { order });
     await afterMove(node.path, r.path);
     tree.select(r.path);
-    if (r.rewritten) toast(`Ссылки переписаны в ${r.rewritten} файл.`);
+    if (r.rewritten) toast(tn(r.rewritten, 'Links rewritten in {n} file.', 'Links rewritten in {n} files.'));
   } catch (e) { fail(e); await refreshTree(); }
 }
 async function removeNode(node) {
   const isDir = node.type === 'dir';
-  if (!(await confirmDialog({ title: 'Удаление', text: `${isDir ? 'Папка' : 'Файл'} «${node.title}» (${node.path}) ${isDir ? 'со всем содержимым ' : ''}переедет в корзину проекта .mdhub_trash. Ссылки на ${isDir ? 'её файлы' : 'него'} в других документах останутся и перестанут работать.`, okLabel: 'Удалить', danger: true }))) return;
+  const p = { title: node.title, path: node.path };
+  const text = isDir
+    ? t('Folder "{title}" ({path}) with all its contents will be moved to the project trash .mdhub_trash. Links to its files in other documents will remain and stop working.', p)
+    : t('File "{title}" ({path}) will be moved to the project trash .mdhub_trash. Links to it in other documents will remain and stop working.', p);
+  if (!(await confirmDialog({ title: t('Deletion'), text, okLabel: t('Delete'), danger: true }))) return;
   try {
     await flushAll();
     await api.remove(S.project, node.path);
-    for (const t of S.tabs.filter((x) => isInside(x.path, node.path))) { t.dirty = false; await closeTab(t.path); }
+    for (const x of S.tabs.filter((y) => isInside(y.path, node.path))) { x.dirty = false; await closeTab(x.path); }
     await refreshTree();
   } catch (e) { fail(e); }
 }
 function insertToc(dirNode) {
-  const t = docTab();
-  if (!t) return toast('Сначала откройте документ, в который вставить оглавление.', true);
-  const text = folderToc(dirNode, t.path);
-  if (!text) return toast('В папке нет других файлов.', true);
-  t.ed.cmd('block', text);
+  const d = docTab();
+  if (!d) return toast(t('First open the document to insert the table of contents into.'), true);
+  const text = folderToc(dirNode, d.path);
+  if (!text) return toast(t('There are no other files in the folder.'), true);
+  d.ed.cmd('block', text);
 }
 async function moveToDir(node) {
   const from = dirname(node.path);
-  const dirs = [{ title: 'Корень проекта', path: '' }, ...tree.dirs().map((d) => ({ title: d.title, path: d.path }))]
+  const dirs = [{ title: t('Project root'), path: '' }, ...tree.dirs().map((d) => ({ title: d.title, path: d.path }))]
     .filter((d) => d.path !== from && !(d.path && isInside(d.path, node.path)));
-  if (!dirs.length) return toast('Перемещать некуда: других папок нет.');
-  const d = await pickFile({ title: `Переместить «${node.title}» в папку`, files: dirs });
+  if (!dirs.length) return toast(t('Nowhere to move: there are no other folders.'));
+  const d = await pickFile({ title: t('Move "{title}" to folder', { title: node.title }), files: dirs });
   if (!d) return;
   const target = tree.node(d.path);
   await moveNode(node, d.path, [...(target ? tree.ordered(target) : []), node.name]);
@@ -452,15 +460,15 @@ function setShowAll(on) {
   $('#btn-all-files').classList.toggle('on', on);
   S.rev = '';
   if (S.project) refreshTree().catch(fail);
-  toast(on ? 'Показаны все файлы и папки' : 'Показаны только .md и папки с ними');
+  toast(on ? t('Showing all files and folders') : t('Showing only .md files and folders with them'));
 }
-/** Адрес файла проекта для просмотра (картинки; сервер отдаёт по /files только их). */
+/** Address of a project file for viewing (images; /files serves only those). */
 const fileUrl = (p) => `/files/${encodeURIComponent(S.project)}/${p.split('/').map(encodeURIComponent).join('/')}`;
 function openAsset(node) {
   if (isImage(node.name)) openFile(node.path);
-  else toast(`MDhub открывает только .md и картинки. Путь: ${node.path}`);
+  else toast(t('MDhub opens only .md files and images. Path: {path}', { path: node.path }));
 }
-/** Картинка из документа («Открыть», двойной щелчок): её адрес /files/<проект>/<путь> → вкладка картинки. */
+/** Image from a document («Открыть» (Open), double click): its address /files/<project>/<path> → image tab. */
 function openImageUrl(url) {
   const pre = `/files/${encodeURIComponent(S.project)}/`;
   if (!url?.startsWith(pre)) return;
@@ -471,123 +479,123 @@ function openImageUrl(url) {
 function nodeMenu(node, x, y) {
   const dir = !node ? '' : node.type === 'dir' ? node.path : dirname(node.path);
   const items = [];
-  const allItem = { label: showAll ? 'Показывать только .md' : 'Показывать все файлы', run: () => setShowAll(!showAll) };
-  if (node?.type === 'asset') { // прочий файл: посмотреть, путь, удалить — названия, слага и перемещения у него нет
-    if (isImage(node.name)) items.push({ label: 'Открыть', run: () => openAsset(node) }, '-');
-    items.push({ label: 'Скопировать путь', run: () => copy(node.path) }, allItem, '-', { label: 'Удалить в корзину…', danger: true, run: () => removeNode(node) });
+  const allItem = { label: showAll ? t('Show only .md') : t('Show all files'), run: () => setShowAll(!showAll) };
+  if (node?.type === 'asset') { // other file: view, path, delete — it has no title, slug or moving
+    if (isImage(node.name)) items.push({ label: t('Open'), run: () => openAsset(node) }, '-');
+    items.push({ label: t('Copy path'), run: () => copy(node.path) }, allItem, '-', { label: t('Move to trash…'), danger: true, run: () => removeNode(node) });
     return showMenu(x, y, items);
   }
-  if (node?.type === 'file') items.push({ label: 'Открыть', run: () => openFile(node.path) }, '-');
-  items.push({ label: 'Новый файл…', run: () => newItem('file', dir) }, { label: 'Новая папка…', run: () => newItem('dir', dir) });
+  if (node?.type === 'file') items.push({ label: t('Open'), run: () => openFile(node.path) }, '-');
+  items.push({ label: t('New file…'), run: () => newItem('file', dir) }, { label: t('New folder…'), run: () => newItem('dir', dir) });
   if (node) {
-    items.push('-', { label: 'Название…', run: () => renameTitle(node) }, { label: 'Имя на диске (слаг)…', run: () => changeSlug(node) });
-    if (node.type === 'dir') items.push({ label: 'Вставить оглавление в документ', run: () => insertToc(node) });
-    if (tree.touch) { // перетаскивания пальцем нет — то же пунктами меню
+    items.push('-', { label: t('Title…'), run: () => renameTitle(node) }, { label: t('Name on disk (slug)…'), run: () => changeSlug(node) });
+    if (node.type === 'dir') items.push({ label: t('Insert table of contents into document'), run: () => insertToc(node) });
+    if (tree.touch) { // no finger drag-and-drop — the same via menu items
       const sibs = tree.parent(node.path)?.children.filter((c) => c.type !== 'asset') || [], i = sibs.indexOf(node);
-      items.push('-', { label: 'Переместить в папку…', run: () => moveToDir(node) });
-      if (i > 0) items.push({ label: 'Выше', run: () => reorder(node, -1) });
-      if (i >= 0 && i < sibs.length - 1) items.push({ label: 'Ниже', run: () => reorder(node, 1) });
+      items.push('-', { label: t('Move to folder…'), run: () => moveToDir(node) });
+      if (i > 0) items.push({ label: t('Move up'), run: () => reorder(node, -1) });
+      if (i >= 0 && i < sibs.length - 1) items.push({ label: t('Move down'), run: () => reorder(node, 1) });
       items.push('-');
     }
-    items.push({ label: 'Скопировать путь', run: () => copy(node.path) }, '-', { label: 'Удалить в корзину…', danger: true, run: () => removeNode(node) });
+    items.push({ label: t('Copy path'), run: () => copy(node.path) }, '-', { label: t('Move to trash…'), danger: true, run: () => removeNode(node) });
   }
   items.push('-', allItem);
   showMenu(x, y, items);
 }
 
-// ---------- действия редактора ----------
-/** Ctrl+K — то же окно «Ссылка». */
+// ---------- editor actions ----------
+/** Ctrl+K — the same «Ссылка» (Link) dialog. */
 function linkFile() { return insertLink(); }
 /**
- * Окно «Ссылка»: текст и «адрес или файл» — набранное ищется среди файлов проекта, адрес вставляется как есть.
- * Курсор на готовой ссылке — окно правит её; пустой адрес снимает ссылку, оставляя текст.
+ * The «Ссылка» (Link) dialog: text and "address or file" — the input is matched against project files, an address is
+ * inserted as is. Caret on an existing link — the dialog edits it; an empty address removes the link, keeping the text.
  */
 async function insertLink() {
-  const t = docTab();
-  if (!t) return;
-  const cur = t.ed.linkInfo();
+  const d = docTab();
+  if (!d) return;
+  const cur = d.ed.linkInfo();
   const v = await linkDialog({
-    title: cur.exists ? 'Изменить ссылку' : 'Ссылка', okLabel: cur.exists ? 'Сохранить' : 'Вставить',
-    text: cur.text, href: cur.href, exists: cur.exists, files: tree.files().filter((n) => n.path !== t.path),
+    title: cur.exists ? t('Edit link') : t('Link'), okLabel: cur.exists ? t('Save') : t('Insert'),
+    text: cur.text, href: cur.href, exists: cur.exists, files: tree.files().filter((n) => n.path !== d.path),
   });
-  if (!v) return t.ed.focus();
-  if (v.file) return t.ed.cmd('setLink', v.text || v.file.title, linkTo(t.path, v.file.path), cur.from, cur.to, cur.tail);
+  if (!v) return d.ed.focus();
+  if (v.file) return d.ed.cmd('setLink', v.text || v.file.title, linkTo(d.path, v.file.path), cur.from, cur.to, cur.tail);
   const href = webHref(v.href);
-  t.ed.cmd('setLink', v.text || href || cur.text, href, cur.from, cur.to, cur.tail);
+  d.ed.cmd('setLink', v.text || href || cur.text, href, cur.from, cur.to, cur.tail);
 }
 async function gotoFile() {
   if (!S.project) return;
-  const f = await pickFile({ title: 'Перейти к файлу', files: tree.files() });
+  const f = await pickFile({ title: t('Go to file'), files: tree.files() });
   if (f) { tree.reveal(f.path); await openFile(f.path); }
 }
 async function insertTable() {
-  const t = docTab();
-  if (!t) return;
-  const v = await formDialog({ title: 'Таблица', okLabel: 'Вставить', fields: [{ name: 'cols', label: 'Столбцов', value: '3', type: 'number' }, { name: 'rows', label: 'Строк', value: '2', type: 'number' }] });
-  if (v) t.ed.cmd('table', Math.min(12, Math.max(1, Number(v.cols) || 3)), Math.min(50, Math.max(1, Number(v.rows) || 2)));
+  const d = docTab();
+  if (!d) return;
+  const v = await formDialog({ title: t('Table'), okLabel: t('Insert'), fields: [{ name: 'cols', label: t('Columns'), value: '3', type: 'number' }, { name: 'rows', label: t('Rows'), value: '2', type: 'number' }] });
+  if (v) d.ed.cmd('table', Math.min(12, Math.max(1, Number(v.cols) || 3)), Math.min(50, Math.max(1, Number(v.rows) || 2)));
 }
-/** Щелчок по ссылке (в «Разметке» — Ctrl+щелчок): файл проекта открывается во вкладке, адрес в интернете — в новой вкладке браузера. */
-function openLink(t, url) {
+/** Click on a link (in «Разметка» — Ctrl+click): a project file opens in a tab, a web address — in a new browser tab. */
+function openLink(d, url) {
   url = url.replace(/^<|>$/g, '');
   if (url.startsWith('wiki:')) {
-    // [[имя]] или [[папка/имя]]: файл ищется по имени на диске, сначала в папке документа, потом ближайший к корню
-    const name = url.slice(5).split('#')[0].trim().replace(/\.md$/i, '').toLowerCase(), here = dirname(t.path);
+    // [[name]] or [[folder/name]]: the file is looked up by name on disk, first in the document folder, then nearest the root
+    const name = url.slice(5).split('#')[0].trim().replace(/\.md$/i, '').toLowerCase(), here = dirname(d.path);
     const found = tree.files().filter((f) => { const p = f.path.replace(/\.md$/i, '').toLowerCase(); return p === name || p.endsWith(`/${name}`); })
       .sort((a, b) => (dirname(b.path) === here) - (dirname(a.path) === here) || a.path.split('/').length - b.path.split('/').length)[0];
-    if (found) { tree.reveal(found.path); openFile(found.path); } else toast(`По ссылке нет файла: ${name}`, true);
+    if (found) { tree.reveal(found.path); openFile(found.path); } else toast(t('No file at this link: {path}', { path: name }), true);
     return;
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) { if (/^https?:/i.test(url)) window.open(url, '_blank', 'noopener'); return; }
   let rel = url.split(/[#?]/)[0];
   if (!rel) return;
-  try { rel = decodeURI(rel); } catch { /* оставляем как есть */ }
-  const target = normalize(dirname(t.path) ? `${dirname(t.path)}/${rel}` : rel);
-  if (tree.node(target)?.type === 'file') { tree.reveal(target); openFile(target); } else toast(`По ссылке нет файла: ${target}`, true);
+  try { rel = decodeURI(rel); } catch { /* leave as is */ }
+  const target = normalize(dirname(d.path) ? `${dirname(d.path)}/${rel}` : rel);
+  if (tree.node(target)?.type === 'file') { tree.reveal(target); openFile(target); } else toast(t('No file at this link: {path}', { path: target }), true);
 }
-/** Адрес картинки документа на сервере mdhub; null — картинка не из проекта (из интернета не грузим). */
-function imageUrl(t, src) {
+/** Address of a document image on the mdhub server; null — the image is not from the project (no loading from the web). */
+function imageUrl(d, src) {
   src = src.replace(/^<|>$/g, '');
   if (/^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith('//')) return null;
   let rel = src.split(/[#?]/)[0];
   if (!rel) return null;
-  try { rel = decodeURI(rel); } catch { /* оставляем как есть */ }
-  const target = normalize(dirname(t.path) ? `${dirname(t.path)}/${rel}` : rel);
+  try { rel = decodeURI(rel); } catch { /* leave as is */ }
+  const target = normalize(dirname(d.path) ? `${dirname(d.path)}/${rel}` : rel);
   return `/files/${encodeURIComponent(S.project)}/${target.split('/').map(encodeURIComponent).join('/')}`;
 }
-// ---------- вставка картинок: кнопкой из файла и из буфера обмена ----------
+// ---------- inserting images: via button from a file and from the clipboard ----------
 const IMAGE_MAX = 15 * 1024 * 1024;
 const toBase64 = (file) => new Promise((resolve, reject) => {
   const r = new FileReader();
   r.onload = () => resolve(String(r.result).slice(String(r.result).indexOf(',') + 1));
-  r.onerror = () => reject(new Error(`Не удалось прочитать файл «${file.name}».`));
+  r.onerror = () => reject(new Error(t('Could not read the file "{name}".', { name: file.name })));
   r.readAsDataURL(file);
 });
-/** Положить файл картинки в папку img рядом с документом; возвращает адрес для ссылки из этого документа. */
-async function uploadImage(t, file) {
-  if (file.size > IMAGE_MAX) throw new Error(`Картинка «${file.name}» больше 15 МБ.`);
-  return linkTo(t.path, (await api.image(S.project, t.path, file.name, await toBase64(file))).path);
+/** Put an image file into the img folder next to the document; returns the address for a link from this document. */
+async function uploadImage(d, file) {
+  if (file.size > IMAGE_MAX) throw new Error(t('Image "{name}" is larger than 15 MB.', { name: file.name }));
+  return linkTo(d.path, (await api.image(S.project, d.path, file.name, await toBase64(file))).path);
 }
 /**
- * Положить картинки в папку img рядом с документом и вставить их разметку на место курсора (или в ячейку таблицы).
- * block — вставить отдельным абзацем, даже одну.
+ * Put images into the img folder next to the document and insert their markup at the caret (or into a table cell).
+ * block — insert as a separate paragraph, even a single one.
  */
-async function insertImages(t, files, block = false) {
+async function insertImages(d, files, block = false) {
   const project = S.project, marks = [];
-  setStatus('Загрузка картинки…');
+  setStatus(t('Uploading image…'));
   for (const file of files) {
     try {
-      // подпись — исходное имя файла; у картинки из буфера имени нет
+      // caption — the original file name; a clipboard image has no name (the browser calls it "image" in its own language)
       const own = file.name.replace(/\.[^.]+$/, '').replace(/[\[\]\\|\s]+/g, ' ').trim();
-      marks.push(`![${/^(image|изображение)$/i.test(own) ? '' : own}](${await uploadImage(t, file)})`);
+      marks.push(`![${/^(image|изображение)$/i.test(own) ? '' : own}](${await uploadImage(d, file)})`); // i18n-ok: the browser's default name, not shown
     } catch (e) { fail(e); }
   }
   setStatus('');
-  if (project !== S.project || !S.tabs.includes(t)) return;
-  if (marks.length) t.ed.cmd(block ? 'block' : 'insert', marks.join('\n\n')); else t.ed.focus();
+  if (project !== S.project || !S.tabs.includes(d)) return;
+  if (marks.length) d.ed.cmd(block ? 'block' : 'insert', marks.join('\n\n')); else d.ed.focus();
 }
 const imageInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml', hidden: true });
 document.body.append(imageInput);
-/** Окно выбора файлов картинок: список файлов (пустой, если выбор отменён). */
+/** File picker for images: a list of files (empty if the selection was cancelled). */
 function pickImages(multiple) {
   return new Promise((resolve) => {
     imageInput.multiple = multiple;
@@ -596,47 +604,47 @@ function pickImages(multiple) {
     imageInput.click();
   });
 }
-// ---------- действия над картинкой в тексте (кнопки появляются по щелчку на ней) ----------
+// ---------- actions on an image in the text (buttons appear on click) ----------
 const imageCaption = (alt) => formDialog({
-  title: 'Подпись картинки', okLabel: 'Сохранить',
-  fields: [{ name: 'alt', label: 'Подпись', value: alt, hint: 'Видна при наведении на картинку и вместо неё, если файла нет. Можно оставить пустой.' }],
+  title: t('Image caption'), okLabel: t('Save'),
+  fields: [{ name: 'alt', label: t('Caption'), value: alt, hint: t('Shown on hover over the image and in its place if the file is missing. Can be left empty.') }],
 }).then((v) => (v ? v.alt : null));
-/** Выбрать другой файл для картинки: кладётся в img, возвращается новый адрес (null — отмена или ошибка). */
-async function replaceImage(t) {
+/** Pick another file for an image: it goes into img, the new address is returned (null — cancelled or error). */
+async function replaceImage(d) {
   const [file] = await pickImages(false);
   if (!file) return null;
-  setStatus('Загрузка картинки…');
-  try { return await uploadImage(t, file); } catch (e) { fail(e); return null; } finally { setStatus(''); }
+  setStatus(t('Uploading image…'));
+  try { return await uploadImage(d, file); } catch (e) { fail(e); return null; } finally { setStatus(''); }
 }
 
 const toolbar = buildToolbar($('#toolbar'), (name, ...args) => tab()?.ed.cmd(name, ...args), {
   linkFile,
   link: insertLink,
   table: insertTable,
-  image: async () => { const t = docTab(); if (!t) return; const files = await pickImages(true); if (files.length) insertImages(t, files); },
-  toc: () => { const t = docTab(); if (t) insertToc(tree.node(dirname(t.path))); },
-  // «Проверка орфографии» — та же настройка, что в «Настройках»: включена — проверяются все документы, кнопка горит
+  image: async () => { const d = docTab(); if (!d) return; const files = await pickImages(true); if (files.length) insertImages(d, files); },
+  toc: () => { const d = docTab(); if (d) insertToc(tree.node(dirname(d.path))); },
+  // «Проверка орфографии» — the same setting as in «Настройки» (Settings): on — all documents are checked, the button is lit
   spell: OWN_SPELL ? {
     shown: () => prefs.spell,
     toggle: async () => {
-      const t = docTab();
-      setPref('spell', !prefs.spell); // редакторы включают или выключают проверку сами (событие mdhub:settings)
-      if (prefs.spell && t) {
+      const d = docTab();
+      setPref('spell', !prefs.spell); // editors turn the check on or off themselves (the mdhub:settings event)
+      if (prefs.spell && d) {
         try {
-          const r = await t.ed.spellCheck(true);
-          if (r) toast(r.errors ? `Ошибок: ${r.errors} (разных слов: ${r.words}). Правый щелчок по подчёркнутому слову — варианты` : 'Ошибок не найдено');
+          const r = await d.ed.spellCheck(true);
+          if (r) toast(r.errors ? t('Errors: {errors} (distinct words: {words}). Right-click an underlined word for suggestions', { errors: r.errors, words: r.words }) : t('No errors found'));
         } catch (e) { fail(e); }
       }
-      t?.ed.focus();
+      d?.ed.focus();
     },
   } : null,
   marks: editorKind === 'codemirror' ? {
     shown: () => !hideMarks,
-    toggle: () => { hideMarks = !hideMarks; localStorage.setItem('mdhub:marks', hideMarks ? 'hidden' : 'shown'); for (const t of S.tabs) t.ed.setMarks(hideMarks); tab()?.ed.focus(); },
+    toggle: () => { hideMarks = !hideMarks; localStorage.setItem('mdhub:marks', hideMarks ? 'hidden' : 'shown'); for (const x of S.tabs) x.ed.setMarks(hideMarks); tab()?.ed.focus(); },
   } : null,
 });
 
-// ---------- поиск по тексту проекта (задача 23): левая панель «Структура / Поиск» ----------
+// ---------- project text search (task 23): left panel «Структура / Поиск» (Structure / Search) ----------
 let leftMode = 'tree';
 const finder = createFindPanel($('#find'), {
   search: (q) => api.search(S.project, q),
@@ -645,11 +653,11 @@ const finder = createFindPanel($('#find'), {
   escape: () => { setLeft('tree'); tab()?.ed.focus(); },
   open: async (path, hit, q) => {
     await openFile(path);
-    const t = tab(path);
-    if (!t || !hit) return;
-    // текст могли поправить после поиска — найденное ищется рядом со строкой из результата
-    const r = locate(t.ed.value, q, hit.line, hit.col);
-    if (r) t.ed.select(r.from, r.to); else toast('Совпадения в файле уже нет — повторите поиск.');
+    const x = tab(path);
+    if (!x || !hit) return;
+    // the text may have been edited after the search — the match is looked for near the line from the result
+    const r = locate(x.ed.value, q, hit.line, hit.col);
+    if (r) x.ed.select(r.from, r.to); else toast(t('The match is no longer in the file — search again.'));
   },
 });
 function setLeft(mode) {
@@ -661,7 +669,7 @@ function setLeft(mode) {
   $('#mode-tree').setAttribute('aria-selected', String(mode === 'tree'));
   $('#mode-find').setAttribute('aria-selected', String(mode === 'find'));
 }
-/** Ctrl+Shift+F: панель поиска; выделенное в документе (одной строкой) — в поле. */
+/** Ctrl+Shift+F: search panel; the selection in the document (single line) goes into the field. */
 function openFind() {
   if (!S.project) return;
   setLeft('find');
@@ -671,16 +679,28 @@ function openFind() {
 $('#mode-tree').onclick = () => setLeft('tree');
 $('#mode-find').onclick = () => openFind();
 
-// ---------- события ----------
+// ---------- events ----------
 $('#btn-new-file').onclick = () => S.project && newItem('file');
 $('#btn-new-dir').onclick = () => S.project && newItem('dir');
 $('#btn-all-files').onclick = () => setShowAll(!showAll);
 $('#btn-all-files').classList.toggle('on', showAll);
 $('#btn-goto').onclick = gotoFile;
 $('#btn-settings').onclick = () => settings();
-addEventListener('mdhub:settings', () => renderStatus()); // кнопка «Орфография» на панели — следом за настройкой
+addEventListener('mdhub:settings', () => renderStatus()); // the «Орфография» (Spelling) toolbar button follows the setting
+// interface language changed in Settings: save unsaved edits first, then reload (i18n.js would reload at once otherwise)
+addEventListener('mdhub:lang', async (e) => {
+  e.preventDefault();
+  const { lang: next, reload } = e.detail ?? {};
+  // on a PC the language is also stored as MDHUB_LANG in .env — mdhub.cmd, MDhub.exe and the logs follow it
+  if (CONFIG.mode === 'local' && next) await api.setServerLang(next).catch(() => {});
+  if (reload) { await flushAll(); location.reload(); }
+});
 applySettings();
-/** Окно «Настройки»; на ПК (MDhub.exe собран) — ещё и языки словаря: ими проверяет кнопка «Орфография», их же ctl.mjs пишет в профиль Edge окна. */
+askLanguageOnce(CONFIG.langSet ? CONFIG.lang : lang); // first start on this device: pick the interface language
+/**
+ * «Настройки» (Settings) dialog; on PC (MDhub.exe built) also dictionary languages: the «Орфография» button checks
+ * with them, and ctl.mjs writes them into the window's Edge profile.
+ */
 async function settings() {
   let win = null;
   if (CONFIG.mode === 'local' && CONFIG.spell) {
@@ -689,20 +709,20 @@ async function settings() {
   }
   openSettings(win);
 }
-// узкий экран: все открытые вкладки списком (полоса вкладок прокручивается, и часть их не видна)
+// narrow screen: all open tabs as a list (the tab strip scrolls, and some tabs are not visible)
 $('#btn-tabs').onclick = (e) => {
   const b = e.currentTarget.getBoundingClientRect();
   showMenu(b.right, b.bottom + 4, [
-    ...S.tabs.map((t) => ({ label: `${t.path === S.active ? '● ' : ''}${t.dirty ? '* ' : ''}${t.title}`, run: () => activate(t.path) })),
+    ...S.tabs.map((x) => ({ label: `${x.path === S.active ? '● ' : ''}${x.dirty ? '* ' : ''}${x.title}`, run: () => activate(x.path) })),
     '-',
-    { label: 'Закрыть текущую', run: () => S.active && closeTab(S.active) },
-    { label: 'Закрыть остальные', run: async () => { for (const t of S.tabs.filter((x) => x.path !== S.active)) await closeTab(t.path); } },
-    { label: 'Закрыть все', run: async () => { for (const t of [...S.tabs]) await closeTab(t.path); } },
+    { label: t('Close current'), run: () => S.active && closeTab(S.active) },
+    { label: t('Close others'), run: async () => { for (const x of S.tabs.filter((y) => y.path !== S.active)) await closeTab(x.path); } },
+    { label: t('Close all'), run: async () => { for (const x of [...S.tabs]) await closeTab(x.path); } },
   ]);
 };
 $('#btn-tree').onclick = () => showTree($('#app').classList.contains('no-tree'));
-// узкий экран: структура — выезжающая панель; открыть — плашкой у левого края (щелчок или смахивание вправо),
-// закрыть — плашкой у её правого края, щелчком по затемнению или смахиванием влево
+// narrow screen: the structure is a slide-out panel; open — with the handle at the left edge (click or swipe right),
+// close — with the handle at its right edge, a click on the backdrop or a swipe left
 $('#rail').onclick = () => showTree(true);
 $('#left-close').onclick = () => showTree(false);
 $('#main').addEventListener('click', (e) => { if (e.target === $('#main') && narrow()) showTree(false); });
@@ -711,13 +731,14 @@ swipe($('#left'), (dx, dy) => dx < -50 && Math.abs(dx) > Math.abs(dy) * 1.5 && s
 addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const k = e.key.toLowerCase();
-  if (k === 's' || k === 'ы') { e.preventDefault(); const t = tab(); if (t) save(t); }
-  else if (k === 'p' || k === 'з') { e.preventDefault(); gotoFile(); }
-  else if (e.shiftKey && (k === 'f' || k === 'а')) { e.preventDefault(); openFind(); }
-  else if (k === ',' || k === 'б') { e.preventDefault(); settings(); }
+  // the second key of each pair — the same key on the Russian keyboard layout
+  if (k === 's' || k === 'ы') { e.preventDefault(); const x = tab(); if (x) save(x); } // i18n-ok: keyboard layout key
+  else if (k === 'p' || k === 'з') { e.preventDefault(); gotoFile(); } // i18n-ok: keyboard layout key
+  else if (e.shiftKey && (k === 'f' || k === 'а')) { e.preventDefault(); openFind(); } // i18n-ok: keyboard layout key
+  else if (k === ',' || k === 'б') { e.preventDefault(); settings(); } // i18n-ok: keyboard layout key
 });
-addEventListener('keydown', (e) => { if (e.altKey && (e.key.toLowerCase() === 'w' || e.key.toLowerCase() === 'ц') && S.active) { e.preventDefault(); closeTab(S.active); } });
-// файл, брошенный мышью мимо редактора, браузер открыл бы вместо mdhub; над редактором показываем, что его примут
+addEventListener('keydown', (e) => { if (e.altKey && (e.key.toLowerCase() === 'w' || e.key.toLowerCase() === 'ц') && S.active) { e.preventDefault(); closeTab(S.active); } }); // i18n-ok: keyboard layout key
+// a file dropped outside the editor would be opened by the browser instead of mdhub; over the editor we show it is accepted
 for (const type of ['dragover', 'drop']) addEventListener(type, (e) => {
   if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
   e.preventDefault();
@@ -725,27 +746,27 @@ for (const type of ['dragover', 'drop']) addEventListener(type, (e) => {
 });
 addEventListener('focus', poll);
 document.addEventListener('visibilitychange', () => (document.hidden ? flushAll() : poll()));
-addEventListener('beforeunload', (e) => { if (S.tabs.some((t) => t.dirty)) { flushAll(); e.preventDefault(); } });
+addEventListener('beforeunload', (e) => { if (S.tabs.some((x) => x.dirty)) { flushAll(); e.preventDefault(); } });
 setInterval(poll, POLL_MS);
 if (narrow()) showTree(false);
 
-// для проверки агентом из консоли страницы
+// for agent checks from the page console
 window.__mdhub = { state: S, tab, tree, editorKind, openFile, save, poll };
 
-// окно MDhub для Windows: ?project=&file= — открыть файл (так окно открывается из Проводника); файлы для уже открытого
-// окна сервер копит в /api/inbox, окно забирает их, когда его выводят вперёд, и раз в несколько секунд. Забирает только
-// окно MDhub (ctl.mjs открывает его с ?window=1, метка живёт в sessionStorage), а не вкладка браузера с тем же адресом
+// MDhub window for Windows: ?project=&file= — open a file (how the window opens from Explorer); files for an already open
+// window are queued by the server in /api/inbox; the window takes them when brought to front and every few seconds. Only the
+// MDhub window takes them (ctl.mjs opens it with ?window=1, the flag lives in sessionStorage), not a browser tab at that address
 const isWindow = () => sessionStorage.getItem('mdhub:window') === '1';
 async function openFrom({ project, file, added, title }) {
-  if (added) toast(`Папка подключена как проект «${title ?? project}»`);
+  if (added) toast(t('Folder connected as project "{title}"', { title: title ?? project }));
   if (added || project !== S.project) await loadProjects(project);
-  if (file && S.project === project) { if (tree.node(file)) await openFile(file); else toast(`Файла нет в структуре: ${file}`, true); }
+  if (file && S.project === project) { if (tree.node(file)) await openFile(file); else toast(t('The file is not in the structure: {path}', { path: file }), true); }
 }
 let inboxBusy = false;
 async function checkInbox() {
   if (CONFIG.mode !== 'local' || !isWindow() || inboxBusy) return;
   inboxBusy = true;
-  try { for (const x of (await api.inbox()).items) await openFrom(x); } catch { /* сервер недоступен — в следующий раз */ } finally { inboxBusy = false; }
+  try { for (const x of (await api.inbox()).items) await openFrom(x); } catch { /* server unavailable — next time */ } finally { inboxBusy = false; }
 }
 async function boot() {
   const q = new URLSearchParams(location.search), project = q.get('project');
@@ -754,17 +775,17 @@ async function boot() {
   if (!project) return loadProjects();
   await loadProjects(project);
   await openFrom({ project, file: q.get('file'), added: false });
-  if (q.get('added')) toast(`Папка подключена как проект «${projectTitle()}»`);
+  if (q.get('added')) toast(t('Folder connected as project "{title}"', { title: projectTitle() }));
 }
-// окно сообщает серверу, развёрнуто ли оно: при следующем запуске ctl.mjs откроет его так же (Edge это не запоминает)
-// Сразу, без таймера: окно позади других Edge усыпляет, и отложенный вызов не доходил. Запрос — только когда состояние
-// сменилось; при закрытии окна — ещё раз, keepalive (успеет уйти, когда страница уже закрывается)
+// the window tells the server whether it is maximized: next launch ctl.mjs opens it the same way (Edge does not remember this)
+// Immediately, no timer: Edge sleeps a window behind others, and a deferred call never arrived. Request only when the state
+// has changed; once more when the window closes, with keepalive (it gets sent while the page is already closing)
 let lastMax = null;
 function reportWindow(e) {
   if (CONFIG.mode !== 'local' || !isWindow()) return;
-  // развёрнутое окно (и во весь экран по F11) занимает всю ширину рабочей области. Смотрим innerWidth: у развёрнутого
-  // окна --app Edge в outerWidth/outerHeight отдаёт прежний, не развёрнутый размер. Обычное окно во всю ширину не
-  // дотягивает до неё на рамки (16px)
+  // a maximized window (and F11 full screen) takes the whole width of the work area. We check innerWidth: for a maximized
+  // --app window Edge reports the previous, non-maximized size in outerWidth/outerHeight. A normal full-width window falls
+  // short of it by the frame (16px)
   const max = innerWidth >= screen.availWidth - 2 && innerHeight >= screen.availHeight - 80;
   if (max === lastMax && e?.type !== 'pagehide') return;
   lastMax = max;

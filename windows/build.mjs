@@ -1,19 +1,19 @@
-// Окно MDhub для Windows: сборка MDhub.exe и установка для текущего пользователя (без прав администратора).
-//   node app\windows\build.mjs                 — собрать dist\windows\MDhub.exe (компилятор .NET Framework из Windows)
-//   node app\windows\build.mjs --install       — собрать и установить: ярлыки в «Пуске» и на рабочем столе, MDhub в
-//                                               «Открыть с помощью» для .md, автозапуск сервера при входе в Windows
-//   node app\windows\build.mjs --install --no-autostart — то же без автозапуска
-//   node app\windows\build.mjs --install --prebuilt     — не собирать, а взять готовый app\releases\windows\MDhub.exe
-//                                               (так же, если компилятора csc.exe нет)
-//   node app\windows\build.mjs --uninstall     — убрать ярлыки, сопоставление и автозапуск (exe и данные остаются)
-// Всё пишется в HKCU и папки пользователя. Окно — Edge в режиме приложения (app\scripts\ctl.mjs window).
+// MDhub window for Windows: builds MDhub.exe and installs it for the current user (no administrator rights).
+//   node app\windows\build.mjs                 — build dist\windows\MDhub.exe (with the .NET Framework compiler shipped in Windows)
+//   node app\windows\build.mjs --install       — build and install: Start menu and desktop shortcuts, MDhub in
+//                                               "Open with" for .md, server autostart at Windows sign-in
+//   node app\windows\build.mjs --install --no-autostart — the same without autostart
+//   node app\windows\build.mjs --install --prebuilt     — don't build, take the ready app\releases\windows\MDhub.exe
+//                                               (also when the csc.exe compiler is missing)
+//   node app\windows\build.mjs --uninstall     — remove shortcuts, file association and autostart (exe and data stay)
+// Everything goes to HKCU and the user's folders. The window is Edge in app mode (app\scripts\ctl.mjs window).
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url)); // mdhub\app\windows
-const HOME = path.resolve(DIR, '..', '..'); // экземпляр mdhub
+const HOME = path.resolve(DIR, '..', '..'); // mdhub instance
 const OUT = path.join(HOME, 'dist', 'windows');
 const EXE = path.join(OUT, 'MDhub.exe');
 const args = process.argv.slice(2);
@@ -26,36 +26,36 @@ function csc() {
     const p = path.join(root, 'Microsoft.NET', fw, 'v4.0.30319', 'csc.exe');
     if (fs.existsSync(p)) return p;
   }
-  throw new Error('Не найден компилятор .NET Framework 4 (csc.exe) в %WINDIR%\\Microsoft.NET.');
+  throw new Error('.NET Framework 4 compiler (csc.exe) not found in %WINDIR%\\Microsoft.NET.');
 }
 
-// готовая сборка из репозитория (releases/windows/MDhub.exe, её обновляет scripts/release.mjs)
+// prebuilt exe from the repository (releases/windows/MDhub.exe, updated by scripts/release.mjs)
 const PREBUILT = path.join(DIR, '..', 'releases', 'windows', 'MDhub.exe');
 function hasCsc() { try { csc(); return true; } catch { return false; } }
 
 function build() {
   fs.mkdirSync(OUT, { recursive: true });
   if (has('--prebuilt') || !hasCsc()) {
-    if (!fs.existsSync(PREBUILT)) throw new Error(`Нет готовой сборки ${PREBUILT}${hasCsc() ? '' : ' и компилятора .NET Framework 4 (csc.exe)'}.`);
-    try { fs.copyFileSync(PREBUILT, EXE); } catch (e) { throw new Error(e.code === 'EBUSY' || e.code === 'EPERM' ? 'MDhub.exe занят — закройте его и повторите.' : e.message); }
-    console.log(`Готовая сборка: ${PREBUILT} → ${EXE}`);
+    if (!fs.existsSync(PREBUILT)) throw new Error(`No prebuilt ${PREBUILT}${hasCsc() ? '' : ' and no .NET Framework 4 compiler (csc.exe)'}.`);
+    try { fs.copyFileSync(PREBUILT, EXE); } catch (e) { throw new Error(e.code === 'EBUSY' || e.code === 'EPERM' ? 'MDhub.exe is in use: close it and try again.' : e.message); }
+    console.log(`Prebuilt: ${PREBUILT} → ${EXE}`);
     return;
   }
   try {
     run(csc(), ['/nologo', '/target:winexe', '/optimize+', `/out:${EXE}`, `/win32icon:${path.join(DIR, 'mdhub.ico')}`,
       `/win32manifest:${path.join(DIR, 'MDhub.manifest')}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', path.join(DIR, 'MDhub.cs'), path.join(DIR, 'Spell.cs')]);
   } catch (e) {
-    if (e.code === 'EBUSY' || /being used|используется/i.test(String(e.stdout) + e.message)) throw new Error('MDhub.exe занят — закройте его и соберите снова.');
-    throw new Error(`Сборка не удалась:\n${e.stdout || e.message}`);
+    if (e.code === 'EBUSY' || /being used|используется/i.test(String(e.stdout) + e.message)) throw new Error('MDhub.exe is in use: close it and build again.');
+    throw new Error(`Build failed:\n${e.stdout || e.message}`);
   }
-  console.log(`Собрано: ${EXE} (${Math.round(fs.statSync(EXE).size / 1024)} КБ)`);
+  console.log(`Built: ${EXE} (${Math.round(fs.statSync(EXE).size / 1024)} KB)`);
 }
 
-// ---------- установка ----------
+// ---------- install ----------
 const KEY = 'HKCU\\Software\\Classes';
 const RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const reg = (...a) => run('reg', [...a, '/f']);
-const regDel = (...a) => { try { reg('delete', ...a); } catch { /* уже нет */ } };
+const regDel = (...a) => { try { reg('delete', ...a); } catch { /* already gone */ } };
 const ps = (script) => run('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script]);
 const psq = (s) => `'${s.replace(/'/g, "''")}'`;
 const folders = () => JSON.parse(ps("[Console]::OutputEncoding=[Text.Encoding]::UTF8; @{ programs=[Environment]::GetFolderPath('Programs'); desktop=[Environment]::GetFolderPath('Desktop') } | ConvertTo-Json"));
@@ -63,15 +63,15 @@ const links = () => { const f = folders(); return [path.join(f.programs, 'MDhub.
 
 function install() {
   const q = `"${EXE}"`;
-  // ярлыки: «Пуск» и рабочий стол
+  // shortcuts: Start menu and desktop
   for (const lnk of links()) {
-    ps(`$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${psq(lnk)}); $s.TargetPath = ${psq(EXE)}; $s.WorkingDirectory = ${psq(HOME)}; $s.IconLocation = ${psq(EXE + ',0')}; $s.Description = 'MDhub — база знаний в md-файлах'; $s.Save()`);
-    console.log(`Ярлык: ${lnk}`);
+    ps(`$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${psq(lnk)}); $s.TargetPath = ${psq(EXE)}; $s.WorkingDirectory = ${psq(HOME)}; $s.IconLocation = ${psq(EXE + ',0')}; $s.Description = 'MDhub: a knowledge base in md files'; $s.Save()`);
+    console.log(`Shortcut: ${lnk}`);
   }
-  // «Открыть с помощью → MDhub» для .md: свой тип файла и программа; выбрать MDhub по умолчанию Windows даёт только самому
-  // пользователю (Открыть с помощью → Выбрать другое приложение → MDhub → Всегда)
-  reg('add', `${KEY}\\MDhub.md`, '/ve', '/d', 'Документ Markdown');
-  reg('add', `${KEY}\\MDhub.md`, '/v', 'FriendlyTypeName', '/d', 'Документ Markdown');
+  // "Open with → MDhub" for .md: our own file type and application; Windows lets only the user make MDhub the default
+  // (Open with → Choose another app → MDhub → Always)
+  reg('add', `${KEY}\\MDhub.md`, '/ve', '/d', 'Markdown document');
+  reg('add', `${KEY}\\MDhub.md`, '/v', 'FriendlyTypeName', '/d', 'Markdown document');
   reg('add', `${KEY}\\MDhub.md\\DefaultIcon`, '/ve', '/d', `${EXE},0`);
   reg('add', `${KEY}\\MDhub.md\\shell\\open`, '/v', 'FriendlyAppName', '/d', 'MDhub');
   reg('add', `${KEY}\\MDhub.md\\shell\\open\\command`, '/ve', '/d', `${q} "%1"`);
@@ -79,26 +79,26 @@ function install() {
   reg('add', `${KEY}\\Applications\\MDhub.exe`, '/v', 'FriendlyAppName', '/d', 'MDhub');
   reg('add', `${KEY}\\Applications\\MDhub.exe\\shell\\open\\command`, '/ve', '/d', `${q} "%1"`);
   reg('add', `${KEY}\\Applications\\MDhub.exe\\SupportedTypes`, '/v', '.md', '/d', '');
-  console.log('«Открыть с помощью → MDhub» для .md: есть');
-  if (has('--no-autostart')) { regDel(RUN, '/v', 'MDhub'); console.log('Автозапуск: выключен'); } else {
+  console.log('"Open with → MDhub" for .md: on');
+  if (has('--no-autostart')) { regDel(RUN, '/v', 'MDhub'); console.log('Autostart: off'); } else {
     reg('add', RUN, '/v', 'MDhub', '/d', `${q} --server`);
-    console.log('Автозапуск сервера при входе в Windows: есть');
+    console.log('Server autostart at Windows sign-in: on');
   }
   run(EXE, ['--assoc-changed']);
 }
 
 function uninstall() {
-  for (const lnk of links()) if (fs.existsSync(lnk)) { fs.rmSync(lnk); console.log(`Убран ярлык: ${lnk}`); }
+  for (const lnk of links()) if (fs.existsSync(lnk)) { fs.rmSync(lnk); console.log(`Shortcut removed: ${lnk}`); }
   regDel(`${KEY}\\.md\\OpenWithProgids`, '/v', 'MDhub.md');
   regDel(`${KEY}\\MDhub.md`);
   regDel(`${KEY}\\Applications\\MDhub.exe`);
   regDel(RUN, '/v', 'MDhub');
   if (fs.existsSync(EXE)) run(EXE, ['--assoc-changed']);
-  console.log('Сопоставление .md и автозапуск убраны. MDhub.exe и данные остались.');
+  console.log('.md association and autostart removed. MDhub.exe and data are kept.');
 }
 
 try {
-  if (process.platform !== 'win32') throw new Error('Окно MDhub — только для Windows.');
+  if (process.platform !== 'win32') throw new Error('The MDhub window is for Windows only.');
   if (has('--uninstall')) uninstall();
   else { build(); if (has('--install')) install(); }
 } catch (e) { console.log(e.message); process.exitCode = 1; }

@@ -1,19 +1,21 @@
-// Настройки этого устройства (localStorage `mdhub:settings`): орфография, языки словаря окна MDhub, размер и ширина текста.
-// Применяются сразу: CSS-переменные на <html> и событие `mdhub:settings`, по которому редакторы обновляют проверку.
+// Settings of this device (localStorage `mdhub:settings`): spelling, MDhub window dictionary languages, text size and width.
+// Applied immediately: CSS variables on <html> and the `mdhub:settings` event, on which editors update the check.
 import { h } from './dom.js';
 import { openOverlay } from './dialogs.js';
+import { t, langSetting, setLang, LANGS, LANG_NAMES } from './i18n.js';
 
 const KEY = 'mdhub:settings';
-/** Языки словаря, которые можно выбрать для окна MDhub (коды Edge). */
-export const SPELL_LANGS = [['ru', 'Русский'], ['en-US', 'English (US)'], ['uk', 'Українська'], ['de', 'Deutsch']];
+/** Dictionary languages selectable for the MDhub window (Edge codes). */
+// language names are written in their own language — not translated
+export const SPELL_LANGS = [['ru', 'Русский'], ['en-US', 'English (US)'], ['uk', 'Українська'], ['de', 'Deutsch']]; // i18n-ok
 const FONTS = [13, 14, 15, 16, 17, 18, 20];
-const WIDTHS = [['720px', 'Узкая'], ['880px', 'Обычная'], ['1100px', 'Широкая'], ['none', 'Во всё окно']];
+const WIDTHS = [['720px', 'Narrow'], ['880px', 'Normal'], ['1100px', 'Wide'], ['none', 'Full window']];
 const DEFAULTS = { spell: true, font: 15, width: '880px' };
 
 export const prefs = load();
 function load() {
   let saved = {};
-  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* испорченная запись — по умолчанию */ }
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* corrupted entry — use defaults */ }
   const p = { ...DEFAULTS, ...saved };
   if (!FONTS.includes(p.font)) p.font = DEFAULTS.font;
   if (!WIDTHS.some(([v]) => v === p.width)) p.width = DEFAULTS.width;
@@ -23,18 +25,18 @@ function load() {
 function store() { localStorage.setItem(KEY, JSON.stringify({ spell: prefs.spell, font: prefs.font, width: prefs.width })); }
 
 /**
- * Своя проверка орфографии (словари Windows, MDhub на ПК) — main.js включает её при запуске. С ней браузер текст не
- * подчёркивает (он в длинном тексте размечает только у курсора и дублировал бы); без неё — подчёркивает браузер.
+ * Own spell check (Windows dictionaries, MDhub on the PC) — main.js enables it at startup. With it the browser doesn't
+ * underline text (in long text it marks only near the caret and would duplicate); without it the browser underlines.
  */
 let ownSpell = false;
 export function useOwnSpell(on) { ownSpell = !!on; }
 export const hasOwnSpell = () => ownSpell;
-/** Атрибут spellcheck для текста документа: подчёркивание браузера. */
+/** The spellcheck attribute for document text: browser underlining. */
 export const spellAttr = () => (prefs.spell && !ownSpell ? 'true' : 'false');
-/** Сменить настройку извне (кнопка «Орфография» на панели) — с сохранением и применением. */
+/** Change a setting from outside (the «Орфография» button on the toolbar) — saving and applying it. */
 export function setPref(k, v) { prefs[k] = v; store(); applySettings(); }
 
-/** Применить настройки к странице: размеры — переменными CSS, проверку — атрибутом у полей, что уже открыты. */
+/** Apply settings to the page: sizes via CSS variables, the check via an attribute on fields already open. */
 export function applySettings() {
   const root = document.documentElement.style;
   root.setProperty('--ed-font', `${prefs.font}px`);
@@ -56,8 +58,8 @@ function toggle(on, onchange) {
 }
 
 /**
- * Окно «Настройки». win — { langs, apply(langs) } для MDhub на ПК: языки словаря Windows для проверки орфографии;
- * иначе null: в браузере и на телефоне словари выбираются их настройками.
+ * The «Настройки» (settings) dialog. win — { langs, apply(langs) } for MDhub on the PC: Windows dictionary languages for
+ * spell checking; otherwise null: in a browser and on a phone dictionaries are chosen in their own settings.
  */
 export function openSettings(win) {
   const change = setPref;
@@ -69,26 +71,28 @@ export function openSettings(win) {
     langsBox = h('div', { class: 'set-langs' }, SPELL_LANGS.map(([code, name]) => {
       const box = toggle(chosen.has(code), async (on) => {
         if (on) chosen.add(code); else chosen.delete(code);
-        if (!chosen.size) { chosen.add(code); box.checked = true; return note('Нужен хотя бы один язык.', true); }
+        if (!chosen.size) { chosen.add(code); box.checked = true; return note(t('At least one language is needed.'), true); }
         try { await win.apply(SPELL_LANGS.map(([c]) => c).filter((c) => chosen.has(c))); note(''); } catch (e) { note(e.message, true); }
       });
       return h('label', { class: 'set-lang' }, box, name);
     }));
   }
   const spellBox = toggle(prefs.spell, (v) => change('spell', v));
-  // переключили кнопкой на панели, пока окно открыто, — флажок следом
+  // toggled by the toolbar button while the dialog is open — the checkbox follows
   const sync = () => { spellBox.checked = prefs.spell; };
   addEventListener('mdhub:settings', sync);
   const dialog = h('div', { class: 'dialog settings' },
-    h('h2', { text: 'Настройки' }),
+    h('h2', { text: t('Settings') }),
     h('div', { class: 'body' },
-      h('div', { class: 'set-group', text: 'Орфография' }),
-      row('Проверка орфографии', spellBox),
-      win ? row('Языки словаря', h('div', {}, langsBox, langsNote)) : null,
-      h('div', { class: 'set-group', text: 'Редактор' }),
-      row('Размер текста', select(FONTS.map((f) => [f, `${f} px`]), prefs.font, (v) => change('font', Number(v)))),
-      row('Ширина текста', select(WIDTHS, prefs.width, (v) => change('width', v)))),
-    h('div', { class: 'btns' }, h('button', { class: 'tb accent', text: 'Готово', onclick: () => close() })));
+      h('div', { class: 'set-group', text: t('Interface') }),
+      row(t('Language'), select([...LANGS.map((l) => [l, LANG_NAMES[l]]), ['auto', t('Auto (browser language)')]], langSetting(), (v) => setLang(v))),
+      h('div', { class: 'set-group', text: t('Spelling') }),
+      row(t('Spell check'), spellBox),
+      win ? row(t('Dictionary languages'), h('div', {}, langsBox, langsNote)) : null,
+      h('div', { class: 'set-group', text: t('Editor') }),
+      row(t('Text size'), select(FONTS.map((f) => [f, `${f} px`]), prefs.font, (v) => change('font', Number(v)))),
+      row(t('Text width'), select(WIDTHS.map(([v, name]) => [v, t(name)]), prefs.width, (v) => change('width', v)))),
+    h('div', { class: 'btns' }, h('button', { class: 'tb accent', text: t('Done'), onclick: () => close() })));
   const close = openOverlay(dialog, () => removeEventListener('mdhub:settings', sync));
   dialog.querySelector('input, select')?.focus();
 }

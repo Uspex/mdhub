@@ -1,4 +1,4 @@
-// Мелкие помощники DOM: создание элементов, меню, уведомления, подсказки.
+// Small DOM helpers: element creation, menus, notifications, tooltips.
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -22,11 +22,11 @@ export function toast(text, isError = false) {
 
 let menuEl = null;
 export function closeMenu() { menuEl?.remove(); menuEl = null; }
-/** items: [{label, run, danger}] или '-' для разделителя. */
+/** items: [{label, run, danger}] or '-' for a separator. */
 export function showMenu(x, y, items) {
   closeMenu();
   menuEl = h('div', { class: 'menu' }, items.map((it) => (it === '-' ? h('div', { class: 'sep' })
-    : !it.run ? h('div', { class: `info${it.warn ? ' warn' : ''}`, text: it.label }) // строка-сведения, не кнопка
+    : !it.run ? h('div', { class: `info${it.warn ? ' warn' : ''}`, text: it.label }) // info line, not a button
       : h('div', { class: `item${it.danger ? ' danger' : ''}`, text: it.label, onclick: () => { closeMenu(); it.run(); } }))));
   document.body.append(menuEl);
   const r = menuEl.getBoundingClientRect();
@@ -37,8 +37,8 @@ addEventListener('pointerdown', (e) => { if (menuEl && !menuEl.contains(e.target
 addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
 addEventListener('blur', closeMenu);
 
-// подсказки по наведению: атрибут data-tip
-// после касания пальцем браузер шлёт mouseover — подсказка повисла бы над нажатой кнопкой; на касание её не показываем
+// hover tooltips: the data-tip attribute
+// after a finger tap the browser sends mouseover — the tooltip would hang over the tapped button; don't show it on touch
 let tipEl = null, tipTimer = 0, touchAt = 0;
 addEventListener('touchstart', () => { touchAt = Date.now(); }, { capture: true, passive: true });
 addEventListener('mouseover', (e) => {

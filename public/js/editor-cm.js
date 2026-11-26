@@ -1,61 +1,62 @@
-// Редактор на CodeMirror 6: текст файла не меняется, оформление накладывается поверх.
-// Значки разметки (#, **, `, адрес ссылки) скрыты всегда, в том числе на строке с курсором; таблицы, флажки задач,
-// картинки и шапка файла показываются виджетами. Исходный текст как есть показывает только кнопка «Разметка».
+// CodeMirror 6 editor: the file text is never changed, formatting is overlaid on top.
+// Markup marks (#, **, `, link address) are always hidden, including on the caret line; tables, task checkboxes,
+// images and the file header are shown as widgets. Only the «Разметка» (Markdown) button shows the source text as is.
 import { EditorState, EditorSelection, Compartment, Transaction, Prec, StateField, StateEffect, findClusterBreak } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, dropCursor, highlightActiveLine, placeholder, Decoration, ViewPlugin, WidgetType } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxHighlighting, HighlightStyle, syntaxTree, ensureSyntaxTree } from '@codemirror/language';
 import { search, searchKeymap } from '@codemirror/search';
-import { tags as t } from '@lezer/highlight';
+import { tags } from '@lezer/highlight';
 import { h, toast, showMenu } from './dom.js';
+import { t, tn } from './i18n.js';
 import { commands, clipboardImages, linkInfo, markOf, covers, listKinds } from './mdcommands.js';
 import { parseTable, cellAt } from './mdtable.js';
 import { spellAttr, prefs } from './settings.js';
 import { TableWidget, belowTable } from './editor-table.js';
 
 const MONO = 'Consolas, "Cascadia Mono", "Courier New", monospace';
-// палитра — та же, что в css/app.css (нейтральная тёмная, акцент — лайм); менять в обоих местах
+// palette — the same as in css/app.css (neutral dark, lime accent); change it in both places
 const C = { bg0: '#222222', bg1: '#232323', bg2: '#2a2a2a', bg3: '#323232', line: '#2e2e2e', line2: '#3a3a3a', line3: '#4c4c4c', text: '#d4d4d4', hi: '#f2f2f2', dim: '#8f8f8f', faint: '#727272', accent: '#c8f031', accentDim: '#8c9f3f', soft: '#d7f26e', gold: '#dcb776' };
 
 const highlight = HighlightStyle.define([
-  { tag: t.heading1, fontSize: '1.75em', fontWeight: '700', color: C.hi },
-  { tag: t.heading2, fontSize: '1.4em', fontWeight: '700', color: C.hi },
-  { tag: t.heading3, fontSize: '1.18em', fontWeight: '700', color: C.hi },
-  { tag: [t.heading4, t.heading5, t.heading6], fontWeight: '700', color: C.hi },
-  { tag: t.strong, fontWeight: '700', color: C.hi },
-  { tag: t.emphasis, fontStyle: 'italic' },
-  { tag: t.strikethrough, textDecoration: 'line-through', color: C.dim },
-  { tag: t.link, color: C.soft },
-  { tag: t.url, color: C.accentDim },
-  { tag: t.monospace, fontFamily: MONO, fontSize: '0.93em', color: C.gold },
-  { tag: t.quote, color: C.text },
-  { tag: [t.processingInstruction, t.meta, t.contentSeparator], color: C.faint },
-  { tag: [t.labelName, t.atom], color: C.accentDim },
-  { tag: t.comment, color: C.faint, fontStyle: 'italic' },
+  { tag: tags.heading1, fontSize: '1.75em', fontWeight: '700', color: C.hi },
+  { tag: tags.heading2, fontSize: '1.4em', fontWeight: '700', color: C.hi },
+  { tag: tags.heading3, fontSize: '1.18em', fontWeight: '700', color: C.hi },
+  { tag: [tags.heading4, tags.heading5, tags.heading6], fontWeight: '700', color: C.hi },
+  { tag: tags.strong, fontWeight: '700', color: C.hi },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through', color: C.dim },
+  { tag: tags.link, color: C.soft },
+  { tag: tags.url, color: C.accentDim },
+  { tag: tags.monospace, fontFamily: MONO, fontSize: '0.93em', color: C.gold },
+  { tag: tags.quote, color: C.text },
+  { tag: [tags.processingInstruction, tags.meta, tags.contentSeparator], color: C.faint },
+  { tag: [tags.labelName, tags.atom], color: C.accentDim },
+  { tag: tags.comment, color: C.faint, fontStyle: 'italic' },
 ]);
 
 const theme = EditorView.theme({
-  '&': { height: '100%', backgroundColor: C.bg0, color: C.text, fontSize: 'var(--ed-font, 15px)' }, // размер и ширина — из настроек (settings.js)
+  '&': { height: '100%', backgroundColor: C.bg0, color: C.text, fontSize: 'var(--ed-font, 15px)' }, // size and width come from settings (settings.js)
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { fontFamily: '"Segoe UI", Tahoma, sans-serif', lineHeight: '1.6', overflow: 'auto' },
   '.cm-content': { padding: '18px 0 45vh', maxWidth: 'var(--ed-width, 880px)', margin: '0 auto', caretColor: C.accent },
   '.cm-line': { padding: '0 22px' },
-  // CodeMirror делает поле «только текст» (-webkit-user-modify: read-write-plaintext-only), а Edge в таком поле орфографию
-  // не проверяет. С проверкой — обычное поле: ввод, вставку и перенос CodeMirror всё равно разбирает сам
+  // CodeMirror makes the field "plain text only" (-webkit-user-modify: read-write-plaintext-only), and Edge does not spell
+  // check such a field. With spell check on — a regular field: CodeMirror still handles input, paste and drag itself
   '.cm-content[contenteditable=true][spellcheck=true]': { WebkitUserModify: 'read-write' },
-  // ошибка, найденная кнопкой «Орфография»
+  // an error found by the «Орфография» (Spelling) button
   '.cm-md-spell': { textDecoration: 'underline wavy #ff6b6b', textDecorationSkipInk: 'none', textUnderlineOffset: '3px', textDecorationThickness: '1px' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: C.accent, borderLeftWidth: '2px' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: '#414a2a' },
   '.cm-activeLine': { backgroundColor: 'rgba(255, 255, 255, 0.025)' },
   '.cm-placeholder': { color: C.faint },
-  // фоны строк — полупрозрачные: слой выделения (drawSelection) лежит под строками, сплошной фон его закрывает
-  '.cm-md-code': { fontFamily: MONO, fontSize: '0.9em', backgroundColor: 'rgba(0, 0, 0, 0.235)' }, // на bg0 даёт #1a1a1a
+  // line backgrounds are translucent: the selection layer (drawSelection) lies under the lines, a solid background hides it
+  '.cm-md-code': { fontFamily: MONO, fontSize: '0.9em', backgroundColor: 'rgba(0, 0, 0, 0.235)' }, // on bg0 gives #1a1a1a
   '.cm-md-fence': { fontSize: '11px', lineHeight: '7px' },
   '.cm-md-fence.lang': { lineHeight: '17px' },
   '.cm-md-table': { fontFamily: MONO, fontSize: '0.9em' },
-  '.cm-md-quote': { backgroundColor: 'rgba(255, 255, 255, 0.027)', /* на bg0 даёт #282828 */borderLeft: `3px solid ${C.line3}`, paddingLeft: '16px', paddingRight: '16px' },
+  '.cm-md-quote': { backgroundColor: 'rgba(255, 255, 255, 0.027)', /* on bg0 gives #282828 */borderLeft: `3px solid ${C.line3}`, paddingLeft: '16px', paddingRight: '16px' },
   '.cm-panels': { backgroundColor: C.bg1, color: C.text, borderTop: `1px solid ${C.line}` },
   '.cm-panels.cm-panels-bottom': { borderTop: `1px solid ${C.line}` },
   '.cm-search': { fontSize: '12.5px', padding: '7px 12px' },
@@ -72,13 +73,13 @@ const theme = EditorView.theme({
 }, { dark: true });
 
 const phrases = EditorState.phrases.of({
-  Find: 'Найти', Replace: 'Заменить', next: 'далее', previous: 'назад', all: 'все', 'match case': 'регистр', regexp: 'рег. выражение',
-  'by word': 'слово целиком', replace: 'заменить', 'replace all': 'заменить все', close: 'закрыть', 'Go to line': 'К строке', go: 'перейти',
-  'current match': 'текущее совпадение', 'on line': 'в строке', 'replaced $ matches': 'заменено: $', 'replaced match on line $': 'заменено в строке $',
+  Find: t('Find'), Replace: t('Replace'), next: t('next'), previous: t('previous'), all: t('all'), 'match case': t('match case'), regexp: t('regexp'),
+  'by word': t('by word'), replace: t('replace'), 'replace all': t('replace all'), close: t('close'), 'Go to line': t('Go to line'), go: t('go'),
+  'current match': t('current match'), 'on line': t('on line'), 'replaced $ matches': t('replaced $ matches'), 'replaced match on line $': t('replaced match on line $'),
 });
 
-// ---------- шапка файла (frontmatter): «---» в первой строке, поля, «---» ----------
-// Без этого разметка читает её как линию и заголовок. Узел занимает строки от первой «---» до закрывающей.
+// ---------- file header (frontmatter): «---» on the first line, fields, «---» ----------
+// Without this the parser reads it as a rule and a heading. The node spans lines from the first «---» to the closing one.
 const frontmatter = {
   defineNodes: [{ name: 'Frontmatter', block: true }],
   parseBlock: [{
@@ -95,7 +96,7 @@ const frontmatter = {
     },
   }],
 };
-// ---------- ссылки вида [[файл|текст]] (остались в документах от Obsidian): показ и переход ----------
+// ---------- [[file|text]] links (left in documents from Obsidian): display and navigation ----------
 const WIKI = /^\[\[([^\]|\n]+)(?:\|([^\]\n]*))?\]\]/;
 const wikilink = {
   defineNodes: [{ name: 'WikiLink' }],
@@ -109,19 +110,19 @@ const wikilink = {
   }],
 };
 
-/** Позиция сразу за шапкой файла: туда ставится курсор при открытии, чтобы шапка оставалась свёрнутой. */
+/** Position right after the file header: the caret goes there on open so the header stays collapsed. */
 function afterFrontmatter(text) {
   const m = /^---[ \t]*\n(?:.*\n)*?(?:---|\.\.\.)[ \t]*\n/.exec(text);
   return m && /^(\s*#|[\w"'-][^:]*:|---\s*$)/.test(text.slice(m[0].indexOf('\n') + 1)) ? m[0].length : 0;
 }
 
-// ---------- виджеты вместо значков разметки ----------
+// ---------- widgets in place of markup marks ----------
 class TextWidget extends WidgetType {
   constructor(cls, text = '') { super(); this.cls = cls; this.text = text; }
   eq(o) { return o.cls === this.cls && o.text === this.text; }
   toDOM() { return h('span', { class: this.cls, text: this.text }); }
 }
-/** Флажок задачи: щелчок меняет «[ ]» на «[x]» в тексте и обратно. */
+/** Task checkbox: a click toggles «[ ]» and «[x]» in the text. */
 class CheckWidget extends WidgetType {
   constructor(on) { super(); this.on = on; }
   eq(o) { return o.on === this.on; }
@@ -137,8 +138,8 @@ class CheckWidget extends WidgetType {
   ignoreEvent() { return true; }
 }
 /**
- * Картинка вместо «![подпись](адрес)». Щелчок выделяет её (Delete — удалить) и показывает кнопки того, что с картинкой
- * можно сделать в markdown: подпись, замена файла, открыть во вкладке (imgview.js), удаление. Размер и выравнивание markdown не хранит.
+ * Image in place of «![caption](address)». A click selects it (Delete removes it) and shows buttons for what markdown
+ * allows with an image: caption, file replacement, open in a tab (imgview.js), deletion. Markdown stores no size or alignment.
  */
 class ImageWidget extends WidgetType {
   constructor(url, alt, src, len, hooks) { super(); this.url = url; this.alt = alt; this.src = src; this.len = len; this.hooks = hooks; }
@@ -148,10 +149,10 @@ class ImageWidget extends WidgetType {
     box._len = this.len;
     const range = () => { const from = view.posAtDOM(box); return { from, to: from + this.len }; };
     const note = (text) => h('span', { class: 'cm-md-imgnote', text: `${text}${alt ? `: ${alt}` : ''}` });
-    const img = this.url ? h('img', { class: 'cm-md-img', src: this.url, alt, 'data-tip': alt || null }) : note('картинка из интернета не загружается');
+    const img = this.url ? h('img', { class: 'cm-md-img', src: this.url, alt, 'data-tip': alt || null }) : note(t('Images from the internet are not loaded'));
     img.onload = () => view.requestMeasure();
-    img.onerror = () => { img.replaceWith(note('нет файла картинки')); view.requestMeasure(); };
-    /** Заменить часть разметки картинки: node — имя её узла (адрес), иначе подпись между «![» и «]». */
+    img.onerror = () => { img.replaceWith(note(t('No image file'))); view.requestMeasure(); };
+    /** Replace part of the image markup: node — the name of its node (address), else the caption between «![» and «]». */
     const put = (text, node) => {
       const { from, to } = range();
       let a = from + 2, b = a + alt.length;
@@ -167,16 +168,16 @@ class ImageWidget extends WidgetType {
     };
     const btn = (label, tip, fn) => h('button', { class: 'mini-btn', 'data-tip': tip, tabindex: '-1', text: label, onmousedown: (e) => e.preventDefault(), onclick: fn });
     const tools = h('span', { class: 'cm-md-imgtools' },
-      btn('Подпись', 'Изменить подпись: она видна при наведении и вместо картинки, если файла нет', async () => {
+      btn(t('Caption'), t('Edit the caption: it shows on hover and in place of the image if the file is missing'), async () => {
         const next = await hooks.imageCaption?.(alt);
         if (next != null) put(next.replace(/[\[\]\\\s]+/g, ' ').trim()); else view.focus();
       }),
-      btn('Заменить', 'Выбрать другой файл для этой картинки', async () => {
+      btn(t('Replace'), t('Choose another file for this image'), async () => {
         const href = await hooks.replaceImage?.();
         if (href) put(href, 'URL'); else view.focus();
       }),
-      btn('Открыть', 'Открыть картинку во вкладке: масштаб, замена файла, удаление. То же — двойной щелчок по картинке', () => { if (this.url) hooks.openImage?.(this.url); }),
-      btn('Удалить', 'Убрать картинку из документа (Ctrl+Z — вернуть). Файл в папке img остаётся', () => {
+      btn(t('Open'), t('Open the image in a tab: zoom, replace the file, delete. Same as double-clicking the image'), () => { if (this.url) hooks.openImage?.(this.url); }),
+      btn(t('Delete'), t('Remove the image from the document (Ctrl+Z to undo). The file stays in the img folder'), () => {
         const { from, to } = range();
         view.dispatch({ changes: { from, to }, selection: { anchor: from }, userEvent: 'delete' });
         view.focus();
@@ -194,36 +195,36 @@ class ImageWidget extends WidgetType {
   }
   ignoreEvent() { return true; }
 }
-/** Свёрнутая шапка файла. Её поля видны и правятся в режиме «Разметка». */
+/** Collapsed file header. Its fields are visible and editable in «Разметка» (Markdown) mode. */
 class FrontWidget extends WidgetType {
   constructor(n) { super(); this.n = n; }
   eq(o) { return o.n === this.n; }
   toDOM() {
-    const dom = h('div', { class: 'cm-md-frontbox', 'data-tip': 'Служебные поля в начале файла. Показать и изменить — кнопка «Разметка»', text: `Шапка файла · строк: ${this.n}` });
-    dom.onmousedown = (e) => { e.preventDefault(); toast('Поля шапки видны и правятся в режиме «Разметка»'); };
+    const dom = h('div', { class: 'cm-md-frontbox', 'data-tip': t('Service fields at the start of the file. To show and edit them, use the “Markdown” button'), text: tn(this.n, 'File header · {n} line', 'File header · {n} lines') });
+    dom.onmousedown = (e) => { e.preventDefault(); toast(t('Header fields are shown and edited in “Markdown” mode')); };
     return dom;
   }
   ignoreEvent() { return true; }
 }
 
-// ---------- какие значки разметки скрыты ----------
-// В обычном режиме значки не показываются нигде, в том числе на строке с курсором; исходный текст — кнопка «Разметка».
+// ---------- which markup marks are hidden ----------
+// In normal mode marks are never shown, including on the caret line; source text — the «Разметка» button.
 const INLINE_BOX = new Set(['Emphasis', 'StrongEmphasis', 'Strikethrough', 'InlineCode', 'Link']);
 const INLINE_MARK = new Set(['EmphasisMark', 'StrikethroughMark', 'CodeMark', 'LinkMark', 'URL', 'LinkTitle']);
-/** Значок внутри строки: звёздочки, тильды, обратные кавычки, скобки и адрес ссылки. */
+/** An inline mark: asterisks, tildes, backticks, brackets and the link address. */
 function isInlineMark(node) {
   const name = node.name, parent = node.parent?.name;
   if (name === 'EmphasisMark' || name === 'StrikethroughMark') return true;
   if (name === 'CodeMark') return parent === 'InlineCode';
-  // «[!info]» и «[текст]» без адреса остаются как есть
+  // «[!info]» and «[text]» without an address stay as is
   return parent === 'Link' && (name === 'LinkMark' || name === 'URL' || name === 'LinkTitle') && !!node.parent.getChild('URL');
 }
-/** Скрытые части ссылки [[имя|текст]]: от начала до a и от b до конца. */
+/** Hidden parts of a [[name|text]] link: from the start to a and from b to the end. */
 function wikiParts(doc, node) {
   const m = WIKI.exec(doc.sliceString(node.from, node.to));
   return m ? { a: m[2] ? node.from + 3 + m[1].length : node.from + 2, b: node.to - 2 } : null;
 }
-/** Конец значка начала строки вместе с пробелом за ним («### », «> », «- », «[ ] ») или -1, если узел не такой значок. */
+/** End of a line-start mark with the space after it («### », «> », «- », «[ ] ») or -1 if the node is not such a mark. */
 function prefixTo(doc, node) {
   const name = node.name, sp = doc.sliceString(node.to, node.to + 1) === ' ' ? 1 : 0;
   if (name === 'HeaderMark') return sp && node.parent?.name.startsWith('ATXHeading') && node.from === node.parent.from ? node.to + 1 : -1;
@@ -232,7 +233,7 @@ function prefixTo(doc, node) {
   if (name === 'TaskMarker') return node.to + sp;
   return -1;
 }
-/** Скрытые значки в начале строки: { start, end }; start — за отступом, end — где начинается текст (start, если значков нет). */
+/** Hidden marks at the start of a line: { start, end }; start — after the indent, end — where text begins (start if none). */
 function linePrefix(state, line) {
   const doc = state.doc, tree = syntaxTree(state), start = line.from + /^\s*/.exec(line.text)[0].length;
   let end = start;
@@ -245,7 +246,7 @@ function linePrefix(state, line) {
   }
   return { start, end };
 }
-/** Начало цепочки скрытых значков внутри строки, которая кончается в pos (сам pos, если слева значка нет). */
+/** Start of the chain of hidden inline marks ending at pos (pos itself if there is no mark to the left). */
 function marksBefore(state, pos) {
   const tree = syntaxTree(state), doc = state.doc;
   for (let i = 0; i < 12; i++) {
@@ -257,7 +258,7 @@ function marksBefore(state, pos) {
   }
   return pos;
 }
-/** Конец цепочки скрытых значков внутри строки, которая начинается в pos. */
+/** End of the chain of hidden inline marks starting at pos. */
 function marksAfter(state, pos) {
   const tree = syntaxTree(state), doc = state.doc;
   for (let i = 0; i < 12; i++) {
@@ -269,17 +270,17 @@ function marksAfter(state, pos) {
   }
   return pos;
 }
-/** Закрытый блок кода верхнего уровня: { open, close } — строки его ограждений «```» (они скрыты); иначе null. */
+/** A closed top-level code block: { open, close } — the lines of its «```» fences (they are hidden); otherwise null. */
 function fences(state, node) {
   if (node.name !== 'FencedCode' || node.parent?.name !== 'Document') return null;
   const doc = state.doc, first = node.firstChild, last = node.lastChild;
   if (first?.name !== 'CodeMark' || last?.name !== 'CodeMark' || last.from === first.from) return null;
   const open = doc.lineAt(first.from), close = doc.lineAt(last.from);
-  // незакрытый блок, блок без единой строки кода и ограждения с отступом остаются видны: курсору там нужно место
+  // an unclosed block, a block without a single code line, and indented fences stay visible: the caret needs room there
   if (open.from !== first.from || close.from !== last.from || close.to !== last.to || close.number < open.number + 2) return null;
   return { open, close };
 }
-/** Скрытое ограждение блока кода в строке line: { open, close, isOpen } или null. */
+/** The hidden code block fence on line line: { open, close, isOpen } or null. */
 function fenceAt(state, line) {
   let node = syntaxTree(state).resolveInner(line.from, 1);
   while (node && node.name !== 'FencedCode') node = node.parent;
@@ -287,18 +288,18 @@ function fenceAt(state, line) {
   return f && (f.open.number === line.number || f.close.number === line.number) ? { ...f, isOpen: f.open.number === line.number } : null;
 }
 const fenceLine = (state, n) => (n >= 1 && n <= state.doc.lines ? fenceAt(state, state.doc.line(n)) : null);
-/** Стоит ли позиция внутри жирного, курсива, кода, ссылки. */
+/** Whether a position is inside bold, italic, code or a link. */
 function insideBox(state, pos, side) {
   for (let n = syntaxTree(state).resolveInner(pos, side); n; n = n.parent) if (INLINE_BOX.has(n.name)) return true;
   return false;
 }
 
-// ---------- клавиши при скрытых значках ----------
+// ---------- keys with hidden marks ----------
 const single = (state) => (state.selection.ranges.length === 1 ? state.selection.main : null);
 const moveTo = (view, pos) => { view.dispatch({ selection: { anchor: pos }, scrollIntoView: true, userEvent: 'select' }); return true; };
 /**
- * Удалить видимый текст from…to. Жирный, код, ссылка, в которых после этого не останется текста, удаляются вместе
- * со значками — иначе от них остались бы голые «****». caret — где оставить курсор, если ничего не расширилось.
+ * Delete the visible text from…to. Bold, code or a link left with no text after that are deleted together with their
+ * marks — otherwise bare «****» would remain. caret — where to leave the caret if nothing expanded.
  */
 function deleteVisible(view, from, to, caret = from) {
   const state = view.state;
@@ -309,7 +310,7 @@ function deleteVisible(view, from, to, caret = from) {
   view.dispatch({ changes: { from, to }, selection: { anchor: Math.min(caret, from) }, scrollIntoView: true, userEvent: 'delete' });
   return true;
 }
-/** Удаляется то, что видно: скрытый значок перед курсором пропускается, стирается буква за ним. */
+/** Deletes what is visible: a hidden mark before the caret is skipped, the letter behind it is erased. */
 function backspace(view) {
   const state = view.state, sel = single(state);
   if (!sel) return false;
@@ -317,19 +318,19 @@ function backspace(view) {
   if (!sel.empty) return sel.to <= line.to ? deleteVisible(view, sel.from, sel.to) : false;
   const up = sel.head === line.from ? fenceLine(state, line.number - 1) : null;
   if (up?.isOpen) {
-    // начало первой строки кода: склеивать её со скрытым ограждением нельзя; блок, из которого стёрт весь код, убирается
+    // start of the first code line: it must not merge with the hidden fence; a block whose code was all erased is removed
     if (up.close.number === line.number + 1 && line.text === '') {
       const end = up.close.number < state.doc.lines ? state.doc.line(up.close.number + 1).from : up.close.to;
       view.dispatch({ changes: { from: up.open.from, to: end }, selection: { anchor: up.open.from }, scrollIntoView: true, userEvent: 'delete' });
     }
     return true;
   }
-  // строка под блоком кода: пустая удаляется как обычно, из непустой курсор уходит в конец кода
+  // line below a code block: an empty one is deleted as usual, from a non-empty one the caret goes to the end of the code
   if (up && line.text.trim() !== '') return moveTo(view, state.doc.line(line.number - 2).to);
   const p = marksBefore(state, sel.head);
   if (p === sel.head && !insideBox(state, p, -1)) return false;
   const pre = linePrefix(state, line), before = syntaxTree(state).resolveInner(p, -1);
-  // слева начало строки, значки начала строки или картинка: их удаляет обычная команда — от места перед значком
+  // to the left is the line start, line-start marks or an image: the standard command deletes them — from before the mark
   if (p === line.from || (pre.end > pre.start && p === pre.end) || (before.name === 'Image' && before.to === p)) {
     if (p !== sel.head) view.dispatch({ selection: { anchor: p } });
     return false;
@@ -341,7 +342,7 @@ function deleteForward(view) {
   if (!sel) return false;
   const line = state.doc.lineAt(sel.from);
   if (!sel.empty) return sel.to <= line.to ? deleteVisible(view, sel.from, sel.to) : false;
-  // конец последней строки кода и конец непустой строки над блоком кода: дальше скрытое ограждение, склеивать с ним нельзя
+  // end of the last code line and end of a non-empty line above a code block: a hidden fence follows, must not merge
   const down = sel.head === line.to ? fenceLine(state, line.number + 1) : null;
   if (down && (!down.isOpen || line.text.trim() !== '')) return true;
   const p = marksAfter(state, sel.head);
@@ -353,7 +354,7 @@ function deleteForward(view) {
   }
   return deleteVisible(view, p, line.from + findClusterBreak(line.text, p - line.from, true), sel.head);
 }
-/** Стрелка влево: скрытый значок не отнимает нажатие; из начала текста строки — на строку выше, мимо «### », «- ». */
+/** Left arrow: a hidden mark does not consume the keypress; from the line text start — to the line above, past «### », «- ». */
 function caretLeft(view) {
   const state = view.state, sel = single(state);
   if (!sel?.empty) return false;
@@ -367,14 +368,14 @@ function caretRight(view) {
   const p = marksAfter(state, sel.head);
   return p === sel.head ? false : moveTo(view, view.moveByChar(EditorSelection.cursor(p), true).head);
 }
-/** Ctrl+влево из начала текста строки: на строку выше (обычная команда упёрлась бы в скрытые значки). */
+/** Ctrl+Left from the start of the line text: to the line above (the standard command would get stuck on hidden marks). */
 function wordLeft(view) {
   const state = view.state, sel = single(state);
   if (!sel?.empty) return false;
   const line = state.doc.lineAt(sel.head), pre = linePrefix(state, line);
   return pre.end > pre.start && sel.head === pre.end ? moveTo(view, line.number > 1 ? line.from - 1 : sel.head) : false;
 }
-/** Enter в начале заголовка: пустая строка над ним, заголовок остаётся заголовком. */
+/** Enter at the start of a heading: an empty line above it, the heading stays a heading. */
 function enterBeforeHeading(view) {
   const state = view.state, sel = single(state);
   if (!sel?.empty) return false;
@@ -384,12 +385,12 @@ function enterBeforeHeading(view) {
   view.dispatch({ changes: { from: line.from, insert: '\n' }, scrollIntoView: true, userEvent: 'input' });
   return true;
 }
-/** Стрелка вниз или вверх со строки рядом с таблицей: в её ячейку (обычная команда таблицу перешагивает). */
+/** Down or up arrow from a line next to a table: into its cell (the standard command steps over the table). */
 const intoTableBy = (forward) => (view) => {
   const state = view.state, doc = state.doc, sel = single(state);
   if (!sel?.empty) return false;
   const line = doc.lineAt(sel.head), target = view.moveVertically(sel, forward).head, n = line.number + (forward ? 1 : -1);
-  if ((forward ? target <= line.to : target >= line.from) || n < 1 || n > doc.lines) return false; // строка с переносом: ещё есть куда идти
+  if ((forward ? target <= line.to : target >= line.from) || n < 1 || n > doc.lines) return false; // a wrapped line: there is still room to move
   const next = doc.line(n);
   let node = syntaxTree(state).resolveInner(forward ? next.from : next.to, forward ? 1 : -1);
   while (node && node.name !== 'Table') node = node.parent;
@@ -404,18 +405,18 @@ const hiddenKeys = Prec.highest(keymap.of([
   { key: 'ArrowLeft', run: caretLeft }, { key: 'ArrowRight', run: caretRight }, { key: 'Mod-ArrowLeft', run: wordLeft },
   { key: 'Enter', run: enterBeforeHeading },
 ]));
-// ---------- Tab в списке ----------
+// ---------- Tab in a list ----------
 const LIST_LINE = /^( *)([-*+]|\d{1,9}[.)])( +|$)/;
-/** Пункт списка в строке n: { ind — отступ, content — где начинается текст пункта } или null. */
+/** List item on line n: { ind — indent, content — where the item text starts } or null. */
 function listLine(doc, n) {
   const m = LIST_LINE.exec(doc.line(n).text);
   return m ? { ind: m[1].length, content: m[1].length + m[2].length + Math.max(1, m[3].length) } : null;
 }
 const leadSpaces = (text) => /^ */.exec(text)[0].length;
 /**
- * Tab в пункте списка — вложить его в пункт выше: отступ ставится ровно под текст соседа (2 для «- », 3 для «1. »),
- * как требует markdown; Shift+Tab — вернуть на уровень родителя. Подпункты переезжают вместе с пунктом.
- * Не список — false, дальше работает обычный Tab.
+ * Tab in a list item — nest it into the item above: the indent goes exactly under the sibling text (2 for «- », 3 for «1. »),
+ * as markdown requires; Shift+Tab — back to the parent's level. Sub-items move together with the item.
+ * Not a list — false, the regular Tab takes over.
  */
 const listIndent = (more) => (view) => {
   const state = view.state, doc = state.doc, sel = state.selection.main;
@@ -426,14 +427,14 @@ const listIndent = (more) => (view) => {
     const text = doc.line(n).text;
     if (!text.trim()) continue;
     const it = listLine(doc, n);
-    if (!it) { if (leadSpaces(text) <= item.ind) break; continue; } // продолжение текста пункта — дальше вверх
+    if (!it) { if (leadSpaces(text) <= item.ind) break; continue; } // continuation of an item's text — keep going up
     if (more ? it.ind === item.ind : it.ind < item.ind) { target = more ? it.content : it.ind; break; }
-    if (it.ind < item.ind) break; // выше только родитель: первому подпункту вкладываться некуда
+    if (it.ind < item.ind) break; // only the parent above: the first sub-item has nowhere to nest
   }
-  if (target < 0 || target === item.ind) return true; // Tab всё равно съедаем — иначе вставились бы пробелы
+  if (target < 0 || target === item.ind) return true; // swallow Tab anyway — otherwise spaces would be inserted
   const delta = target - item.ind, base = leadSpaces(doc.line(last).text);
   let end = last;
-  while (end < doc.lines) { // подпункты и продолжения последнего пункта — строки с большим отступом
+  while (end < doc.lines) { // sub-items and continuations of the last item — lines with a larger indent
     const text = doc.line(end + 1).text;
     if (!text.trim() || leadSpaces(text) <= base) break;
     end++;
@@ -448,15 +449,15 @@ const listIndent = (more) => (view) => {
   return true;
 };
 
-/** Позиция за скрытыми значками начала строки, если pos стоит перед ними. */
+/** Position after the hidden line-start marks if pos is before them. */
 function afterPrefix(state, pos) {
   const pre = linePrefix(state, state.doc.lineAt(pos));
   return pre.end > pre.start && pos < pre.end ? pre.end : pos;
 }
 /**
- * Курсор не встаёт туда, где текст скрыт: перед значками начала строки («### », «- », «> ») и на строки ограждений
- * блока кода — набранное там сломало бы разметку. С ограждения он уходит дальше по ходу движения; если блок кода
- * стоит на краю документа, для выхода из него добавляется пустая строка.
+ * The caret does not land where text is hidden: before line-start marks («### », «- », «> ») and on code block fence
+ * lines — typing there would break the markup. From a fence it moves on in the direction of travel; if the code block
+ * sits at the edge of the document, an empty line is added to exit it.
  */
 const caretAfterPrefix = EditorState.transactionFilter.of((tr) => {
   if (!tr.selection && !tr.docChanged) return tr;
@@ -478,20 +479,20 @@ const caretAfterPrefix = EditorState.transactionFilter.of((tr) => {
   return [tr, { ...fix, sequential: true }];
 });
 
-// ---------- оформление по дереву разметки ----------
+// ---------- formatting from the markup tree ----------
 const hidden = Decoration.replace({});
-// spellcheck=false — код, адреса и шапку файла проверка орфографии не подчёркивает
+// spellcheck=false — spell check does not underline code, addresses and the file header
 const noSpell = { spellcheck: 'false' }, markNoSpell = Decoration.mark({ attributes: noSpell });
 const lineCode = Decoration.line({ class: 'cm-md-code', attributes: noSpell }), lineTable = Decoration.line({ class: 'cm-md-table' }), lineQuote = Decoration.line({ class: 'cm-md-quote' });
 const lineFence = Decoration.line({ class: 'cm-md-fence', attributes: noSpell }), lineFenceLang = Decoration.line({ class: 'cm-md-fence lang', attributes: noSpell });
 const lineFront = Decoration.line({ class: 'cm-md-front', attributes: noSpell }), markDone = Decoration.mark({ class: 'cm-md-done' }), markLink = Decoration.mark({ class: 'cm-md-link' });
 const bullet = Decoration.replace({ widget: new TextWidget('cm-md-bullet', '•') }), rule = Decoration.replace({ widget: new TextWidget('cm-md-hr') });
 const listPads = [];
-/** Поле строки вложенного пункта: 22px — обычное поле строки, плюс 1.6em на уровень. */
+/** Line padding of a nested item: 22px — the regular line padding, plus 1.6em per level. */
 const listPad = (lvl) => (listPads[lvl] ??= Decoration.line({ attributes: { style: `padding-left: calc(22px + ${lvl * 1.6}em)` } }));
 const checkbox = [Decoration.replace({ widget: new CheckWidget(false) }), Decoration.replace({ widget: new CheckWidget(true) })];
 
-/** Блок верхнего уровня (таблица, шапка файла), который показывается виджетом целиком: { from, to, src } или null. */
+/** A top-level block (table, file header) shown entirely as a widget: { from, to, src } or null. */
 function blockRange(state, node) {
   if (node.parent?.name !== 'Document') return null;
   const doc = state.doc, first = doc.lineAt(node.from), last = doc.lineAt(node.to);
@@ -500,12 +501,12 @@ function blockRange(state, node) {
   return node.name === 'Table' && !parseTable(src) ? null : { from, to, src };
 }
 
-/** Оформление видимой части: { all — все декорации, atomic — скрытое и заменённое виджетами (курсор их перешагивает) }. */
+/** Formatting of the visible part: { all — all decorations, atomic — hidden and widget-replaced ranges (caret skips them) }. */
 function decorate(view, hideMarks, hooks) {
   const { state } = view, doc = state.doc, out = [], solid = [];
   const lines = (from, to, deco) => { for (let n = doc.lineAt(from).number, e = doc.lineAt(Math.max(from, to - 1)).number; n <= e; n++) out.push(deco.range(doc.line(n).from)); };
   const replace = (deco, from, to) => { if (to > from) { const r = deco.range(from, to); out.push(r); solid.push(r); } };
-  // вложенный пункт: пробелы отступа скрыты (их 2–3, в пропорциональном шрифте почти не видно), уровень — полем строки
+  // nested item: indent spaces are hidden (2–3, barely visible in a proportional font), the level is shown by line padding
   const listLevel = (mark) => {
     const line = doc.lineAt(mark.from);
     if (mark.from === line.from || doc.sliceString(line.from, mark.from).trim()) return;
@@ -523,7 +524,7 @@ function decorate(view, hideMarks, hooks) {
           lines(node.from, node.to, lineCode);
           const f = hideMarks && name === 'FencedCode' ? fences(state, node.node) : null;
           if (f) {
-            // строки «```» становятся узкими полями блока; язык показывается меткой в углу
+            // «```» lines become thin block margins; the language is shown as a label in the corner
             const lang = f.open.text.replace(/^[`~]+/, '').trim();
             out.push((lang ? lineFenceLang : lineFence).range(f.open.from), lineFence.range(f.close.from));
             replace(lang ? Decoration.replace({ widget: new TextWidget('cm-md-lang', lang) }) : hidden, f.open.from, f.open.to);
@@ -540,7 +541,7 @@ function decorate(view, hideMarks, hooks) {
           const p = wikiParts(doc, node);
           if (!p) return false;
           out.push(markLink.range(p.a, p.b));
-          if (p.a > node.from) out.push(markNoSpell.range(node.from, p.a)); // имя файла в [[имя|текст]]
+          if (p.a > node.from) out.push(markNoSpell.range(node.from, p.a)); // the file name in [[name|text]]
           if (hideMarks) { replace(hidden, node.from, p.a); replace(hidden, p.b, node.to); }
           return false;
         }
@@ -563,21 +564,21 @@ function decorate(view, hideMarks, hooks) {
           replace(checkbox[done ? 1 : 0], n.from, end);
           if (done && n.parent && n.parent.to > end) out.push(markDone.range(end, n.parent.to));
         } else if (end > n.from) replace(name === 'ListMark' && n.nextSibling?.name !== 'Task' ? bullet : hidden, n.from, end);
-        else if (name === 'HeaderMark' && n.parent?.name.startsWith('ATXHeading') && n.from !== n.parent.from) replace(hidden, n.from, n.to); // закрывающие «##»
+        else if (name === 'HeaderMark' && n.parent?.name.startsWith('ATXHeading') && n.from !== n.parent.from) replace(hidden, n.from, n.to); // closing «##»
       },
     });
   }
   return { all: Decoration.set(out, true), atomic: Decoration.set(solid, true) };
 }
 
-/** Таблицы и шапка файла виджетами. Блочные виджеты CodeMirror принимает только из поля состояния. */
+/** Tables and the file header as widgets. CodeMirror accepts block widgets only from a state field. */
 function blockDecorations(state, hooks) {
   const out = [], tree = ensureSyntaxTree(state, state.doc.length, 50) ?? syntaxTree(state), sel = state.selection.main;
   for (let n = tree.topNode.firstChild; n; n = n.nextSibling) {
     if (n.name !== 'Table' && n.name !== 'Frontmatter') continue;
     const b = blockRange(state, n);
     if (!b) continue;
-    // выделение текста внутри таблицы (найденное поиском) отмечается ячейкой: сам текст таблицы скрыт
+    // a text selection inside a table (a search hit) is marked by its cell: the table text itself is hidden
     const mark = n.name === 'Table' && !sel.empty && sel.from >= b.from && sel.to <= b.to ? cellAt(b.src, sel.from - b.from) : null;
     const widget = n.name === 'Table' ? new TableWidget(b.src, hooks, mark) : new FrontWidget(b.src.split('\n').length);
     out.push(Decoration.replace({ widget, block: true }).range(b.from, b.to));
@@ -602,9 +603,9 @@ function decorations(hideMarks, hooks) {
 }
 
 /**
- * Куда поставить курсор для картинки, брошенной мышью в позицию pos. Внутрь таблицы или шапки файла, показанных
- * виджетом, вставлять нельзя (блок раскрылся бы текстом, а картинка легла бы в его разметку) — тогда под блок,
- * отдельным абзацем: block = true. tr — транзакция, ставящая курсор.
+ * Where to put the caret for an image dropped with the mouse at position pos. Inserting inside a table or file header
+ * shown as a widget is not allowed (the block would expand into text and the image would land in its markup) — then below
+ * the block, as a separate paragraph: block = true. tr — the transaction that sets the caret.
  */
 function dropPlace(state, pos, widgets) {
   const doc = state.doc, len = doc.length, tree = ensureSyntaxTree(state, len, 50) ?? syntaxTree(state);
@@ -617,7 +618,7 @@ function dropPlace(state, pos, widgets) {
   return { block: false, tr: { selection: { anchor: pos }, scrollIntoView: true } };
 }
 
-/** Адрес ссылки под позицией в тексте (для Ctrl+щелчка). */
+/** Link address under a text position (for Ctrl+click). */
 function linkAt(state, pos) {
   for (let n = syntaxTree(state).resolveInner(pos, -1); n; n = n.parent) {
     if (n.name === 'WikiLink') { const m = WIKI.exec(state.sliceDoc(n.from, n.to)); return m ? `wiki:${m[1]}` : null; }
@@ -627,14 +628,14 @@ function linkAt(state, pos) {
   return null;
 }
 
-/** Узел ссылки у позиции (внутри или вплотную с одной из сторон): Link с адресом, Autolink или WikiLink. */
+/** Link node at a position (inside or adjacent on either side): Link with an address, Autolink or WikiLink. */
 function linkNodeAt(state, pos) {
   for (const side of [-1, 1]) for (let n = syntaxTree(state).resolveInner(pos, side); n; n = n.parent) {
     if (n.name === 'WikiLink' || n.name === 'Autolink' || (n.name === 'Link' && n.getChild('URL'))) return n;
   }
   return null;
 }
-/** Ссылка под точкой экрана — только если точка над её текстом (а не правее конца строки и т. п.). */
+/** Link under a screen point — only if the point is over its text (not past the end of the line, etc.). */
 function linkUnder(view, x, y) {
   const pos = view.posAtCoords({ x, y });
   if (pos == null) return null;
@@ -646,11 +647,11 @@ function linkUnder(view, x, y) {
   return hit ? { from: n.from, to: n.to, name: n.name, url: linkAt(view.state, n.from + 1) } : null;
 }
 
-/** Узлы разбора, которые подсвечивают кнопки панели (`Код` — и строчный, и блок с ограждениями). */
+/** Parse nodes that highlight toolbar buttons (`Код` (Code) — both inline and a fenced block). */
 const NODE_MARK = { StrongEmphasis: 'b', Emphasis: 'i', Strikethrough: 's', InlineCode: 'code', FencedCode: 'code', Link: 'link' };
 /**
- * Оформление вокруг курсора или выделения по дереву разбора: [{ tag, name, from, to, open, close }]. Пустой курсор —
- * строго внутри (covers): за закрывающими значками набранное уже не оформлено.
+ * Formatting around the caret or selection from the parse tree: [{ tag, name, from, to, open, close }]. An empty caret
+ * must be strictly inside (covers): text typed after the closing marks is no longer formatted.
  */
 function spansCM(state) {
   const { from, to, empty, head } = state.selection.main, out = [];
@@ -664,25 +665,25 @@ function spansCM(state) {
 }
 
 export const kind = 'codemirror';
-// ---------- проверка орфографии кнопкой «Орфография» (словари Windows через сервер, POST /api/spell) ----------
-// Браузер в длинном поле размечает ошибки только у курсора, поэтому проверяем сами: слова документа уходят на сервер,
-// неверные подчёркиваются здесь. Ответы копятся на всю страницу: повторно спрашиваются только новые слова.
+// ---------- spell check by the «Орфография» button (Windows dictionaries via the server, POST /api/spell) ----------
+// In a long field the browser marks errors only near the caret, so we check ourselves: document words go to the server,
+// wrong ones are underlined here. Answers are cached for the whole page: only new words are asked again.
 const WORD = /\p{L}[\p{L}\p{M}]*(?:[-'’]\p{L}[\p{L}\p{M}]*)*/gu;
 const NO_SPELL = new Set(['InlineCode', 'FencedCode', 'CodeBlock', 'CodeText', 'URL', 'Autolink', 'HTMLTag', 'HTMLBlock', 'Frontmatter', 'WikiLink', 'LinkLabel']);
-const spellCache = new Map(); // слово → варианты (неверное) или null (верное / пропущено)
-let spellQueue = Promise.resolve(); // запросы к серверу — по одному: открытые разом вкладки не запускают проверку параллельно
-let spellFailed = ''; // последняя ошибка проверки: одна и та же не показывается каждой вкладкой
+const spellCache = new Map(); // word → suggestions (wrong) or null (correct / skipped)
+let spellQueue = Promise.resolve(); // server requests go one at a time: tabs opened together do not run checks in parallel
+let spellFailed = ''; // the last check error: the same one is not shown by every tab
 const setSpell = StateEffect.define();
 const spellState = StateField.define({
   create: () => ({ on: false }),
   update: (v, tr) => { for (const e of tr.effects) if (e.is(setSpell)) v = e.value; return v; },
 });
-/** Слово в позиции pos — не в коде, адресе, шапке файла. */
+/** The word at pos is not in code, an address or the file header. */
 function spellable(state, pos) {
   for (let n = syntaxTree(state).resolveInner(pos, 1); n; n = n.parent) if (NO_SPELL.has(n.name)) return false;
   return true;
 }
-/** Слова текста from…to: [{ from, to, word }]. */
+/** Words of the text from…to: [{ from, to, word }]. */
 function wordsIn(state, from, to) {
   const out = [], doc = state.doc;
   for (let pos = from; pos <= to;) {
@@ -724,18 +725,18 @@ export function createEditor(text, hooks) {
       focusView();
     },
   };
-  /** Таблица, к ячейке которой относится команда панели: ячейка в фокусе или последняя, пока курсор не вернулся в текст. */
+  /** The table whose cell a toolbar command targets: the focused cell, or the last one until the caret returns to text. */
   const cellBox = () => {
     const a = document.activeElement, box = a && el.contains(a) ? a.closest('.cm-md-tablebox') : view.dom._lastCell;
     return box?.isConnected && !view.hasFocus ? box : null;
   };
-  /** Фокус в текст. Выделение, оставшееся в ячейке таблицы, CodeMirror принял бы за новое место курсора — снимаем его. */
+  /** Focus into the text. A selection left in a table cell would be taken by CodeMirror as the new caret spot — drop it. */
   function focusView() {
     const a = document.activeElement;
     if (a && a !== view.contentDOM && el.contains(a)) { a.blur(); getSelection().removeAllRanges(); }
     view.focus();
   }
-  /** Кнопка оформления, когда курсор уже в нём, снимает его (блок кода — вместе с ограждениями). true — сняли. */
+  /** A formatting button with the caret already in that formatting removes it (a code block — with fences). true — removed. */
   function unwrapActive(name, args) {
     const tag = markOf(name, args), x = tag && spansCM(view.state).find((y) => y.tag === tag);
     if (!x) return false;
@@ -750,7 +751,7 @@ export function createEditor(text, hooks) {
     return true;
   }
   const run = (name, ...args) => () => { if (!unwrapActive(name, args)) commands[name](field, ...args); return true; };
-  /** Картинка, выделенная щелчком (выделение текста ровно на ней), получает рамку и кнопки действий. */
+  /** An image selected by a click (text selection exactly on it) gets a frame and action buttons. */
   function markImages() {
     const sel = view.state.selection.main;
     for (const box of view.contentDOM.querySelectorAll('.cm-md-imgbox')) {
@@ -758,9 +759,9 @@ export function createEditor(text, hooks) {
       box.classList.toggle('sel', !sel.empty && sel.from === from && sel.to === from + box._len);
     }
   }
-  /** Таблица-виджет, которая начинается в позиции from. */
+  /** The table widget that starts at position from. */
   const tableBox = (from) => [...el.querySelectorAll('.cm-md-tablebox')].find((box) => view.posAtDOM(box) === from);
-  /** Только что вставленная таблица: убрать из неё курсор текста и встать в первую ячейку. */
+  /** A just-inserted table: take the text caret out of it and move into the first cell. */
   function intoTable() {
     const state = view.state, tree = ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state);
     let node = tree.resolveInner(state.selection.main.from, 1);
@@ -771,8 +772,8 @@ export function createEditor(text, hooks) {
     tableBox(from)?._focusCell(-1, 0, true);
   }
   /**
-   * Курсор текста не остаётся внутри таблицы или шапки файла (их текст скрыт): из таблицы он уходит в её ячейку — так
-   * в таблицу входят стрелками, — от шапки на строку под ней. byFocus — в текст вернулся фокус, курсор не двигался.
+   * The text caret does not stay inside a table or file header (their text is hidden): from a table it goes into its cell
+   * (that is how arrows enter a table), from the header to the line below. byFocus — focus came back, the caret did not move.
    */
   function caretOutOfBlocks(byFocus, retry = true) {
     if (!hooks.hideMarks() || !view.hasFocus) return;
@@ -789,19 +790,19 @@ export function createEditor(text, hooks) {
         return;
       }
       const box = tableBox(b.from);
-      // таблица ещё не нарисована (к ней только что прокрутили) — повторить чуть позже
+      // the table is not drawn yet (it was just scrolled to) — retry a bit later
       if (!box) { if (retry) setTimeout(() => caretOutOfBlocks(byFocus, false), 60); return; }
       const c = byFocus && box._cur ? { row: box._cur.r, col: box._cur.c } : cellAt(b.src, sel.head - b.from);
       if (!box._focusCell(c.row, c.col)) box._focusCell(-1, 0);
       return;
     }
   }
-  /** Файлы, брошенные мышью: картинки вставляются в место, куда бросили, — в текст или в ячейку таблицы. */
+  /** Files dropped with the mouse: images are inserted where they were dropped — into the text or a table cell. */
   function onDrop(e) {
     if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return false;
     e.preventDefault();
     const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'));
-    if (!files.length) { toast('Перетащить в документ можно только картинки', true); return true; }
+    if (!files.length) { toast(t('Only images can be dropped into a document'), true); return true; }
     const target = e.target.nodeType === 1 ? e.target : e.target.parentElement, cell = target?.closest('.cm-md-tablebox th, .cm-md-tablebox td');
     let block = false;
     if (cell) cell.closest('.cm-md-tablebox')._focusCell(cell._r, cell._c);
@@ -814,14 +815,14 @@ export function createEditor(text, hooks) {
     hooks.pasteImages?.(files, block);
     return true;
   }
-  // бросили на таблицу или шапку файла: их события CodeMirror не разбирает
+  // dropped on a table or file header: CodeMirror does not handle their events
   el.addEventListener('drop', (e) => { if (!e.defaultPrevented) onDrop(e); });
 
-  // ---------- ссылки: щелчок — переход, правка — значком (задача 11) ----------
-  // Значок-карандаш встаёт над концом ссылки, когда над ней мышь или курсор стоит в ней / вплотную к ней; щелчок по
-  // нему — окно «Изменить ссылку». Только в обычном режиме и только у ссылок [текст](адрес): [[…]] и <адрес> окном не
-  // правятся. В «Разметке» ссылка — обычный текст, переход — Ctrl+щелчок.
-  const linkBtn = h('button', { class: 'link-edit', hidden: true, tabindex: '-1', 'data-tip': 'Изменить ссылку', 'aria-label': 'Изменить ссылку',
+  // ---------- links: click — navigate, edit — via an icon (task 11) ----------
+  // A pencil icon appears over the end of a link when the mouse is over it or the caret is in/next to it; clicking it
+  // opens the «Изменить ссылку» (Edit link) dialog. Normal mode only and only for [text](address) links: [[…]] and <address>
+  // are not edited via the dialog. In «Разметка» a link is plain text, navigation is Ctrl+click.
+  const linkBtn = h('button', { class: 'link-edit', hidden: true, tabindex: '-1', 'data-tip': t('Edit link'), 'aria-label': t('Edit link'),
     onmousedown: (e) => e.preventDefault(), onclick: () => editLink() }, h('span', { class: 'ico edit' }));
   el.append(linkBtn);
   let hoverLink = null, shownLink = null, hideT = 0;
@@ -841,7 +842,7 @@ export function createEditor(text, hooks) {
         if (!l || l.to > view.state.doc.length) return null;
         const c = view.coordsAtPos(l.to, -1), box = view.scrollDOM.getBoundingClientRect();
         if (!c || c.bottom <= box.top || c.top >= box.bottom) return null;
-        // над концом ссылки, чтобы не закрывать текст строки; у верхнего края — под ней
+        // above the end of the link so as not to cover the line text; at the top edge — below it
         const y = c.top - 26 >= box.top ? c.top - 26 : c.bottom + 4;
         return { x: Math.max(box.left, Math.min(c.right - 11, box.right - 26)), y };
       },
@@ -851,11 +852,11 @@ export function createEditor(text, hooks) {
       },
     });
   }
-  // курсор над ссылкой: рука, если щелчок по ней сейчас перейдёт; Ctrl нажали или отпустили без движения мыши — пересчитать
+  // pointer over a link: a hand if a click would navigate now; Ctrl pressed or released without mouse movement — recompute
   let mouseAt = null;
   function linkCursor(l, mod) { view.contentDOM.classList.toggle('over-link', !!l?.url && (hooks.hideMarks() || mod)); }
   const onModKey = (e) => {
-    if (!el.isConnected) { removeEventListener("keydown", onModKey); removeEventListener("keyup", onModKey); return; } // вкладку закрыли
+    if (!el.isConnected) { removeEventListener("keydown", onModKey); removeEventListener("keyup", onModKey); return; } // the tab was closed
     if (!mouseAt || (e.key !== "Control" && e.key !== "Meta")) return;
     linkCursor(linkUnder(view, mouseAt.x, mouseAt.y), e.type === 'keydown');
   };
@@ -867,7 +868,7 @@ export function createEditor(text, hooks) {
   function editLink() {
     const l = shownLink;
     if (!l) return;
-    // курсор внутрь ссылки — окно «Ссылка» правит её саму
+    // caret inside the link — the «Ссылка» (Link) dialog edits that link
     view.dispatch({ selection: { anchor: Math.min(l.from + 1, l.to) } });
     hoverLink = null;
     hooks.linkFile?.();
@@ -879,8 +880,8 @@ export function createEditor(text, hooks) {
       selection: { anchor: afterFrontmatter(text.replace(/\r\n?/g, '\n')) },
       extensions: [
         history(), drawSelection(), dropCursor(), highlightActiveLine(), EditorView.lineWrapping, EditorState.tabSize.of(2), phrases,
-        EditorView.contentAttributes.of(() => ({ spellcheck: spellAttr(), autocorrect: 'on', autocapitalize: 'sentences', lang: 'ru' })), // орфография — словарями браузера, вкл/выкл в настройках
-        placeholder('Пустой документ. Начните печатать — оформление делается кнопками панели.'),
+        EditorView.contentAttributes.of(() => ({ spellcheck: spellAttr(), autocorrect: 'on', autocapitalize: 'sentences', lang: 'ru' })), // spelling — via browser dictionaries, on/off in settings
+        placeholder(t('Empty document. Start typing — format text with the toolbar buttons.')),
         markdown({ base: markdownLanguage, extensions: [frontmatter, wikilink] }),
         syntaxHighlighting(highlight), theme, search({ top: false }),
         marksOn.of(decorations(hooks.hideMarks(), hooks)),
@@ -892,16 +893,16 @@ export function createEditor(text, hooks) {
         keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, { key: 'Tab', run: listIndent(true), shift: listIndent(false) }, indentWithTab]),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) hooks.change();
-          if (u.docChanged || u.selectionSet || u.focusChanged) hooks.caret?.(); // focusChanged — вернулись из ячейки таблицы
+          if (u.docChanged || u.selectionSet || u.focusChanged) hooks.caret?.(); // focusChanged — returned from a table cell
           if (u.docChanged || u.selectionSet || u.focusChanged) queueMicrotask(() => caretOutOfBlocks(u.focusChanged && !u.selectionSet));
           if (u.docChanged || u.selectionSet || u.viewportChanged) markImages();
           if (u.docChanged || u.selectionSet || u.focusChanged || u.geometryChanged || u.viewportChanged) updateLinkBtn();
-          // проверка включена — новые слова проверяются через секунду после правки
+          // check enabled — new words are checked a second after an edit
           if (u.docChanged && u.state.field(spellState).on) { clearTimeout(spellT); spellT = setTimeout(spellQuiet, 1200); }
         }),
         EditorView.domEventHandlers({
           focus(e, v) { v.dom._lastCell = null; },
-          // правый щелчок по подчёркнутому слову — варианты замены и «Пропустить»
+          // right click on an underlined word — replacement suggestions and «Пропустить» (Skip)
           contextmenu(e, v) {
             if (!v.state.field(spellState).on) return false;
             const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
@@ -911,9 +912,9 @@ export function createEditor(text, hooks) {
             const replace = (s) => { v.dispatch({ changes: { from: w.from, to: w.to, insert: s }, selection: { anchor: w.from + s.length }, userEvent: 'input.spell' }); v.focus(); };
             const sugg = spellCache.get(w.word);
             showMenu(e.clientX, e.clientY, [
-              ...(sugg.length ? sugg.map((s) => ({ label: s, run: () => replace(s) })) : [{ label: 'Вариантов нет' }]),
+              ...(sugg.length ? sugg.map((s) => ({ label: s, run: () => replace(s) })) : [{ label: t('No suggestions') }]),
               '-',
-              { label: `Пропустить «${w.word}»`, run: () => { spellCache.set(w.word, null); dispatchEvent(new Event('mdhub:spell-skip')); } },
+              { label: t('Skip “{word}”', { word: w.word }), run: () => { spellCache.set(w.word, null); dispatchEvent(new Event('mdhub:spell-skip')); } },
             ]);
             return true;
           },
@@ -925,7 +926,7 @@ export function createEditor(text, hooks) {
             return true;
           },
           drop: (e) => onDrop(e),
-          // обычный щелчок по ссылке — переход (мышью не тянули: выделение пустое); Ctrl+щелчок — ниже, в любом режиме
+          // a plain click on a link navigates (no mouse drag: the selection is empty); Ctrl+click — below, in any mode
           click(e, v) {
             if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || !hooks.hideMarks() || !v.state.selection.main.empty) return false;
             const l = linkUnder(v, e.clientX, e.clientY);
@@ -933,7 +934,7 @@ export function createEditor(text, hooks) {
             hooks.openLink(l.url);
             return true;
           },
-          // курсор-рука над ссылкой — там, где щелчок переходит (задача 12): в обычном режиме всегда, в «Разметке» — с Ctrl
+          // hand pointer over a link where a click navigates (task 12): always in normal mode, in «Разметка» — with Ctrl
           mousemove(e, v) {
             mouseAt = { x: e.clientX, y: e.clientY };
             const l = !e.buttons ? linkUnder(v, e.clientX, e.clientY) : null;
@@ -955,8 +956,8 @@ export function createEditor(text, hooks) {
       ],
     }),
   });
-  // проверка орфографии (настройка «Проверка орфографии» = кнопка на панели): on — проверить новые слова документа
-  // (hooks.spell → сервер → словари Windows) и подчеркнуть неверные; off — убрать. Без hooks.spell (не ПК) — только браузер
+  // spell check (the «Проверка орфографии» setting = the toolbar button): on — check new words of the document
+  // (hooks.spell → server → Windows dictionaries) and underline wrong ones; off — remove. No hooks.spell (not PC) — browser only
   let spellT = 0, destroyed = false;
   function spellCheck(on) {
     clearTimeout(spellT);
@@ -970,7 +971,7 @@ export function createEditor(text, hooks) {
         const r = await hooks.spell(fresh);
         for (const w of fresh) spellCache.set(w, r.bad[w] ?? null);
       }
-      if (destroyed || !prefs.spell) return null; // пока ждали ответа, вкладку закрыли или проверку выключили
+      if (destroyed || !prefs.spell) return null; // while waiting for the answer, the tab was closed or the check turned off
       view.dispatch({ effects: setSpell.of({ on: true }) });
       const bad = words.filter((w) => spellCache.get(w.word));
       return { errors: bad.length, words: new Set(bad.map((w) => w.word)).size };
@@ -979,17 +980,17 @@ export function createEditor(text, hooks) {
     spellQueue = p.catch(() => {});
     return p;
   }
-  /** Фоновая проверка (открытие документа, правка, смена настройки): ошибка — одним сообщением, не каждой вкладкой. */
+  /** Background check (opening a document, an edit, a settings change): an error is shown once, not by every tab. */
   const spellQuiet = () => spellCheck(true).then(() => { spellFailed = ''; }, (e) => { if (e.message !== spellFailed) { spellFailed = e.message; toast(e.message, true); } });
   if (hooks.spell && prefs.spell) spellQuiet();
-  // настройки сменились: атрибуты текста (подчёркивание браузера) пересчитываются на обновлении, размеры — замером,
-  // проверка орфографии включается или выключается следом за настройкой
+  // settings changed: text attributes (browser underlining) are recomputed on update, sizes — by measuring,
+  // spell check is turned on or off following the setting
   const onSettings = () => {
     view.dispatch({}); view.requestMeasure();
     if (hooks.spell && prefs.spell !== view.state.field(spellState).on) { if (prefs.spell) spellQuiet(); else spellCheck(false); }
   };
   addEventListener('mdhub:settings', onSettings);
-  // слово пропустили в одной вкладке — перерисовать подчёркивание во всех
+  // a word was skipped in one tab — redraw the underlining in all of them
   const onSkip = () => { if (view.state.field(spellState).on) view.dispatch({ effects: setSpell.of({ on: true }) }); };
   addEventListener('mdhub:spell-skip', onSkip);
   return {
@@ -998,7 +999,7 @@ export function createEditor(text, hooks) {
     spellCheck,
     get spellOn() { return view.state.field(spellState).on; },
     get value() { return field.value; },
-    /** Подставить текст с диска (чужая правка): курсор остаётся на месте, в историю отмены не попадает. */
+    /** Substitute text from disk (an external edit): the caret stays in place, it does not go into the undo history. */
     reset(next) {
       const { from, to } = view.state.selection.main;
       view.dispatch({
@@ -1007,32 +1008,32 @@ export function createEditor(text, hooks) {
         annotations: Transaction.addToHistory.of(false),
       });
     },
-    /** Выделить часть текста и прокрутить к ней (найденное поиском по проекту). */
+    /** Select part of the text and scroll to it (a project search hit). */
     select(from, to) {
       const len = view.state.doc.length;
       from = Math.min(from, len); to = Math.min(to, len);
       view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }), userEvent: 'select' });
       focusView();
     },
-    /** Выделенный текст одной строкой (подставляется в поиск по проекту); иначе пусто. */
+    /** The selected text as a single line (filled into the project search); otherwise empty. */
     get selectedText() { const { from, to } = view.state.selection.main; const s = view.state.sliceDoc(from, to); return s.includes('\n') ? '' : s; },
-    /** Вернуть фокус туда, где шла работа: в ячейку таблицы, если правили её, иначе в текст. */
+    /** Return focus to where work was going on: into a table cell if it was being edited, otherwise into the text. */
     focus() { const box = cellBox(); if (!(box?._cur && box._focusCell(box._cur.r, box._cur.c))) focusView(); },
-    /** Вкладку показали: пересчитать размеры (пока она была скрыта, мерить было нечего). */
+    /** The tab was shown: recompute sizes (while hidden there was nothing to measure). */
     shown() { view.requestMeasure(); },
     cmd(name, ...args) {
       const box = cellBox();
-      if (box) { if (!box._cellCmd(name, args)) toast('В ячейке таблицы доступны жирный, курсив, зачёркнутый, код, ссылки и картинки'); return; }
+      if (box) { if (!box._cellCmd(name, args)) toast(t('A table cell allows bold, italic, strikethrough, code, links and images')); return; }
       if (unwrapActive(name, args)) return;
       commands[name](field, ...args);
       if (name === 'table' && hooks.hideMarks()) intoTable();
     },
-    /** Ссылка под курсором или выделение — для окна «Ссылка» (в ячейке таблицы позиции считаются в её тексте). */
+    /** Link under the caret or the selection — for the «Ссылка» (Link) dialog (in a table cell, positions are in its text). */
     linkInfo() { return cellBox()?._linkInfo() ?? linkInfo(field); },
     setMarks(hide) { view.dispatch({ effects: marksOn.reconfigure(decorations(hide, hooks)) }); updateLinkBtn(); },
     /**
-     * Где курсор — для панели и строки состояния: { line, col, text, marks, cell? }. Пока правится ячейка таблицы —
-     * она: строка файла с этой строкой таблицы, позиция в тексте ячейки, cell = { r, c }; иначе — курсор текста.
+     * Where the caret is — for the toolbar and status bar: { line, col, text, marks, cell? }. While a table cell is being
+     * edited — that cell: the file line of this table row, the position in the cell text, cell = { r, c }; else the text caret.
      */
     get caretInfo() {
       const c = cellBox()?._caretInfo?.();

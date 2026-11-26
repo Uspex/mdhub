@@ -1,5 +1,5 @@
-// Работа с файлами проекта: дерево, манифесты .kb.json, чтение и запись md, создание, перемещение, корзина.
-// Названия и порядок живут в .kb.json каждой папки; сами .md о структуре ничего не хранят.
+// Project file operations: tree, .kb.json manifests, reading and writing md, creating, moving, trash.
+// Titles and order live in each folder's .kb.json; the .md files themselves store nothing about the structure.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -11,29 +11,30 @@ import { searchDocs } from '../public/js/shared/search.js';
 export const MANIFEST = '.kb.json';
 export const TRASH = '.mdhub_trash';
 
+/** An error for the client. message — English template (translated per request, see server/i18n.mjs), params — its {placeholders}. */
 export class HubError extends Error {
-  constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; }
+  constructor(status, message, extra, params) { super(message); this.status = status; this.extra = extra; this.params = params; }
 }
-const bad = (msg) => new HubError(400, msg);
+const bad = (msg, params) => new HubError(400, msg, undefined, params);
 
-// ---------- пути ----------
+// ---------- paths ----------
 const BAD_SEG = /[\\/:*?"<>|\x00-\x1f]/;
-/** Абсолютный путь по относительному; наружу из корня и в скрытые папки не пускает. */
+/** Absolute path from a relative one; does not allow escaping the root or entering hidden folders. */
 export function resolveIn(root, rel) {
-  if (typeof rel !== 'string') throw bad('Путь не задан.');
+  if (typeof rel !== 'string') throw bad('No path given.');
   if (rel === '') return root;
   const segs = rel.split('/');
   for (const s of segs) {
-    if (!s || s === '.' || s === '..' || s.startsWith('.') || BAD_SEG.test(s) || s.endsWith(' ') || s.endsWith('.')) throw bad(`Недопустимый путь: ${rel}`);
+    if (!s || s === '.' || s === '..' || s.startsWith('.') || BAD_SEG.test(s) || s.endsWith(' ') || s.endsWith('.')) throw bad('Invalid path: {path}', { path: rel });
   }
   const abs = path.join(root, ...segs);
-  if (!abs.startsWith(root + path.sep)) throw bad(`Путь вне проекта: ${rel}`);
+  if (!abs.startsWith(root + path.sep)) throw bad('Path outside the project: {path}', { path: rel });
   return abs;
 }
 const isMd = (name) => /\.md$/i.test(name);
 const hashOf = (buf) => crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16);
 
-// ---------- манифест ----------
+// ---------- manifest ----------
 export function readManifest(dirAbs) {
   try {
     const m = JSON.parse(fs.readFileSync(path.join(dirAbs, MANIFEST), 'utf8'));
@@ -63,9 +64,10 @@ export function writeManifest(dirAbs, m) {
   writeAtomic(file, JSON.stringify(out, null, 2) + '\n');
 }
 
-// ---------- дерево ----------
+// ---------- tree ----------
 const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
-// all — «Показывать все файлы»: папки без md (с пометкой extra) и прочие файлы (type 'asset') тоже попадают в дерево
+// all — «Показывать все файлы» ("Show all files"): folders without md (marked extra) and other files (type 'asset') also
+// go into the tree
 function scan(root, rel, all) {
   const abs = rel ? path.join(root, ...rel.split('/')) : root;
   const man = readManifest(abs);
@@ -88,7 +90,7 @@ function scan(root, rel, all) {
   const pos = new Map(man.order.map((n, i) => [n, i]));
   const rank = { dir: 0, file: 1, asset: 2 };
   items.sort((a, b) => {
-    if ((a.type === 'asset') !== (b.type === 'asset')) return a.type === 'asset' ? 1 : -1; // прочие файлы — всегда в конце папки
+    if ((a.type === 'asset') !== (b.type === 'asset')) return a.type === 'asset' ? 1 : -1; // other files always go at the end of the folder
     const pa = pos.has(a.name) ? pos.get(a.name) : Infinity, pb = pos.has(b.name) ? pos.get(b.name) : Infinity;
     if (pa !== pb) return pa - pb;
     if (a.type !== b.type) return rank[a.type] - rank[b.type];
@@ -97,7 +99,7 @@ function scan(root, rel, all) {
   const name = rel ? basename(rel) : '';
   return {
     node: { type: 'dir', name, path: rel, title: man.title ?? name, titled: !!man.title, children: items },
-    // папка с одними картинками и прочим не-md в дереве не нужна; пустая и названная — нужна
+    // a folder with only images and other non-md files is not needed in the tree; an empty folder with a title is
     visible: items.some((c) => c.type !== 'asset' && !c.extra) || other === 0 || !!man.title,
   };
 }
@@ -106,27 +108,27 @@ export function tree(root, { all = false } = {}) {
   return { tree: node, rev: hashOf(Buffer.from(JSON.stringify(node))) };
 }
 
-// ---------- документы ----------
+// ---------- documents ----------
 export function readDoc(root, rel) {
-  if (!isMd(rel)) throw bad('Открываются только файлы .md.');
+  if (!isMd(rel)) throw bad('Only .md files can be opened.');
   const abs = resolveIn(root, rel);
   let buf;
-  try { buf = fs.readFileSync(abs); } catch { throw new HubError(404, `Файла нет: ${rel}`); }
+  try { buf = fs.readFileSync(abs); } catch { throw new HubError(404, 'File not found: {path}', undefined, { path: rel }); }
   const text = buf.toString('utf8').replace(/^﻿/, '');
   return { path: rel, content: text.replace(/\r\n?/g, '\n'), hash: hashOf(buf), eol: /\r\n/.test(text) ? 'CRLF' : 'LF' };
 }
 export function statDoc(root, rel) {
   try { return hashOf(fs.readFileSync(resolveIn(root, rel))); } catch { return null; }
 }
-/** Запись с проверкой версии. Переводы строк и BOM остаются как в файле на диске; без изменений файл не трогаем. */
+/** Write with a version check. Line endings and BOM stay as in the file on disk; an unchanged file is not touched. */
 export function writeDoc(root, rel, content, baseHash) {
-  if (!isMd(rel)) throw bad('Сохраняются только файлы .md.');
-  if (typeof content !== 'string') throw bad('Нет содержимого.');
+  if (!isMd(rel)) throw bad('Only .md files can be saved.');
+  if (typeof content !== 'string') throw bad('No content.');
   const abs = resolveIn(root, rel);
   let cur = null;
-  try { cur = fs.readFileSync(abs); } catch { /* файла нет */ }
-  if (!cur) throw new HubError(409, 'Файл удалён или перемещён на диске.', { gone: true });
-  if (hashOf(cur) !== baseHash) throw new HubError(409, 'Файл изменён на диске после открытия.', { hash: hashOf(cur) });
+  try { cur = fs.readFileSync(abs); } catch { /* no file */ }
+  if (!cur) throw new HubError(409, 'The file was deleted or moved on disk.', { gone: true });
+  if (hashOf(cur) !== baseHash) throw new HubError(409, 'The file was changed on disk after it was opened.', { hash: hashOf(cur) });
   const curText = cur.toString('utf8');
   let text = content.replace(/\r\n?/g, '\n');
   if (/\r\n/.test(curText)) text = text.replace(/\n/g, '\r\n');
@@ -137,9 +139,9 @@ export function writeDoc(root, rel, content, baseHash) {
   return { hash: hashOf(buf), changed: true };
 }
 
-// ---------- картинки документа ----------
+// ---------- document images ----------
 export const IMAGE_MAX = 15 * 1024 * 1024;
-/** Расширение картинки по содержимому файла (имени и заявленному типу не верим) или null. */
+/** Image extension by the file contents (the name and the declared type are not trusted), or null. */
 function imageExt(buf) {
   if (buf.length >= 8 && buf.readUInt32BE(0) === 0x89504e47) return '.png';
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return '.jpg';
@@ -151,18 +153,19 @@ function imageExt(buf) {
   return null;
 }
 /**
- * Положить картинку в папку img рядом с документом. Имя на диске — слаг исходного имени; у картинки из буфера
- * своего имени нет — берётся имя документа. Та же картинка второй раз не записывается: возвращается уже лежащая.
+ * Put an image into the img folder next to the document. The name on disk is the slug of the original name; a clipboard
+ * image has no name of its own, so the document name is used. The same image is not written twice: the existing one is
+ * returned.
  */
 export function saveImage(root, docRel, name, buf) {
-  if (!isMd(String(docRel ?? '')) || !fs.existsSync(resolveIn(root, docRel))) throw new HubError(404, `Документа нет: ${docRel}`);
-  if (!buf.length) throw bad('Пустой файл.');
-  if (buf.length > IMAGE_MAX) throw new HubError(413, 'Картинка больше 15 МБ.');
+  if (!isMd(String(docRel ?? '')) || !fs.existsSync(resolveIn(root, docRel))) throw new HubError(404, 'Document not found: {path}', undefined, { path: docRel });
+  if (!buf.length) throw bad('Empty file.');
+  if (buf.length > IMAGE_MAX) throw new HubError(413, 'The image is larger than 15 MB.');
   const ext = imageExt(buf);
-  if (!ext) throw bad('Это не картинка. Вставляются PNG, JPG, GIF, WebP и SVG.');
+  if (!ext) throw bad('This is not an image. PNG, JPG, GIF, WebP and SVG can be inserted.');
   const dirRel = dirname(docRel) ? `${dirname(docRel)}/img` : 'img';
   const dirAbs = resolveIn(root, dirRel);
-  try { fs.mkdirSync(dirAbs, { recursive: true }); } catch { throw bad(`Не удалось создать папку ${dirRel}.`); }
+  try { fs.mkdirSync(dirAbs, { recursive: true }); } catch { throw bad('Could not create the folder {path}.', { path: dirRel }); }
   const names = fs.readdirSync(dirAbs);
   for (const n of names) {
     if (path.extname(n).toLowerCase() !== ext) continue;
@@ -178,47 +181,50 @@ export function saveImage(root, docRel, name, buf) {
 }
 
 /**
- * Заменить содержимое файла картинки другой картинкой (вкладка картинки, «Заменить»). Путь и имя остаются — ссылки на
- * неё в документах не меняются; поэтому вид картинки должен совпасть с расширением файла (jpg и jpeg — одно и то же).
+ * Replace the contents of an image file with another image (image tab, «Заменить» / "Replace"). The path and name stay,
+ * so links to it in documents do not change; hence the image type must match the file extension (jpg and jpeg are the
+ * same).
  */
 const sameKind = (a, b) => a.replace('.jpeg', '.jpg') === b.replace('.jpeg', '.jpg');
 export function replaceImage(root, rel, buf) {
   const abs = resolveIn(root, rel);
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new HubError(404, `Файла нет: ${rel}`);
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new HubError(404, 'File not found: {path}', undefined, { path: rel });
   const have = path.extname(rel).toLowerCase();
-  if (!['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'].includes(have)) throw bad('Заменять можно только картинки.');
-  if (!buf.length) throw bad('Пустой файл.');
-  if (buf.length > IMAGE_MAX) throw new HubError(413, 'Картинка больше 15 МБ.');
+  if (!['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'].includes(have)) throw bad('Only images can be replaced.');
+  if (!buf.length) throw bad('Empty file.');
+  if (buf.length > IMAGE_MAX) throw new HubError(413, 'The image is larger than 15 MB.');
   const ext = imageExt(buf);
-  if (!ext) throw bad('Это не картинка. Подходят PNG, JPG, GIF, WebP и SVG.');
-  if (!sameKind(ext, have)) throw bad(`Нужна картинка того же вида, что файл (${have.slice(1).toUpperCase()}), а выбрана ${ext.slice(1).toUpperCase()}: имя файла и ссылки на него остаются прежними.`);
+  if (!ext) throw bad('This is not an image. PNG, JPG, GIF, WebP and SVG are accepted.');
+  if (!sameKind(ext, have)) throw bad('The image must be of the same type as the file ({have}), but {ext} was chosen: the file name and links to it stay the same.', { have: have.slice(1).toUpperCase(), ext: ext.slice(1).toUpperCase() });
   writeAtomic(abs, buf);
   return { path: rel, hash: hashOf(buf) };
 }
 
-// ---------- создание ----------
+// ---------- creation ----------
 function takenIn(dirAbs) {
   const stems = new Set(fs.readdirSync(dirAbs).map((n) => stem(n).toLowerCase()));
   return (s) => stems.has(s.toLowerCase());
 }
 function dirOf(root, dirRel) {
   const abs = resolveIn(root, dirRel);
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) throw new HubError(404, `Папки нет: ${dirRel || '(корень)'}`);
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
+    throw dirRel ? new HubError(404, 'Folder not found: {path}', undefined, { path: dirRel }) : new HubError(404, 'The project root folder is missing.');
+  }
   return abs;
 }
 export function suggestSlug(root, dirRel, title) {
   return uniqueSlug(slugify(title), takenIn(dirOf(root, dirRel)));
 }
-/** Новый файл или папка: название — в манифест, имя на диске — слаг. */
+/** New file or folder: the title goes to the manifest, the name on disk is the slug. */
 export function create(root, dirRel, { title, kind, slug }) {
   title = String(title ?? '').trim();
-  if (!title) throw bad('Введите название.');
-  if (kind !== 'file' && kind !== 'dir') throw bad('Неизвестный вид элемента.');
+  if (!title) throw bad('Enter a title.');
+  if (kind !== 'file' && kind !== 'dir') throw bad('Unknown item kind.');
   const dirAbs = dirOf(root, dirRel);
   const taken = takenIn(dirAbs);
   if (slug) {
-    if (!isSlug(slug)) throw bad('Слаг: только латиница в нижнем регистре, цифры и «_».');
-    if (taken(slug)) throw new HubError(409, `Имя «${slug}» в этой папке занято.`);
+    if (!isSlug(slug)) throw bad('Slug: only lowercase Latin letters, digits and "_".');
+    if (taken(slug)) throw new HubError(409, 'The name "{name}" is already taken in this folder.', undefined, { name: slug });
   } else slug = uniqueSlug(slugify(title), taken);
   const name = kind === 'file' ? `${slug}.md` : slug;
   const abs = path.join(dirAbs, name);
@@ -235,22 +241,23 @@ export function create(root, dirRel, { title, kind, slug }) {
   return { path: dirRel ? `${dirRel}/${name}` : name, name, kind };
 }
 
-// ---------- поиск по тексту (задача 23) ----------
-/** Все md проекта (кроме скрытого и корзины), без учёта регистра и «ё/е»; разбор — shared/search.js. */
+// ---------- text search (task 23) ----------
+/** All md files of the project (except hidden ones and trash), case-insensitive, Cyrillic yo (U+0451) = ye (U+0435);
+ * parsing — shared/search.js. */
 export function search(root, query) {
   const docs = allDocs(root).map((p) => {
     let text = '';
-    try { text = fs.readFileSync(path.join(root, ...p.split('/')), 'utf8'); } catch { /* файл исчез во время обхода */ }
+    try { text = fs.readFileSync(path.join(root, ...p.split('/')), 'utf8'); } catch { /* file disappeared during the walk */ }
     return { path: p, text };
   });
   return searchDocs(docs, query);
 }
 
-// ---------- названия и порядок ----------
+// ---------- titles and order ----------
 export function setTitle(root, rel, title) {
   title = String(title ?? '').trim();
   const abs = resolveIn(root, rel);
-  if (!fs.existsSync(abs)) throw new HubError(404, `Нет такого элемента: ${rel}`);
+  if (!fs.existsSync(abs)) throw new HubError(404, 'No such item: {path}', undefined, { path: rel });
   if (fs.statSync(abs).isDirectory()) {
     const man = readManifest(abs);
     man.title = title || undefined;
@@ -263,14 +270,14 @@ export function setTitle(root, rel, title) {
   }
 }
 export function setOrder(root, dirRel, order) {
-  if (!Array.isArray(order)) throw bad('Порядок не задан.');
+  if (!Array.isArray(order)) throw bad('No order given.');
   const abs = dirOf(root, dirRel);
   const man = readManifest(abs);
   man.order = order.filter((x) => typeof x === 'string');
   writeManifest(abs, man);
 }
 
-// ---------- перемещение и смена слага ----------
+// ---------- moving and slug change ----------
 function allDocs(root, rel = '', acc = []) {
   const abs = rel ? path.join(root, ...rel.split('/')) : root;
   for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
@@ -281,28 +288,28 @@ function allDocs(root, rel = '', acc = []) {
   return acc;
 }
 /**
- * Переместить файл или папку в toDir (возможно, с новым слагом). Ссылки во всех md проекта переписываются.
- * order — полный порядок имён в целевой папке после перемещения (необязательно).
+ * Move a file or folder into toDir (possibly with a new slug). Links in all md files of the project are rewritten.
+ * order — the full order of names in the target folder after the move (optional).
  */
 export function move(root, from, toDir, { slug, order } = {}) {
   const fromAbs = resolveIn(root, from);
-  if (!from || !fs.existsSync(fromAbs)) throw new HubError(404, `Нет такого элемента: ${from}`);
+  if (!from || !fs.existsSync(fromAbs)) throw new HubError(404, 'No such item: {path}', undefined, { path: from });
   const isDir = fs.statSync(fromAbs).isDirectory();
   const toDirAbs = dirOf(root, toDir);
-  if (isDir && isInside(toDir, from)) throw bad('Папку нельзя переместить внутрь неё самой.');
+  if (isDir && isInside(toDir, from)) throw bad('A folder cannot be moved into itself.');
   const oldName = basename(from);
   let name = oldName;
   if (slug != null && slug !== stem(oldName)) {
-    if (!isSlug(slug)) throw bad('Слаг: только латиница в нижнем регистре, цифры и «_».');
+    if (!isSlug(slug)) throw bad('Slug: only lowercase Latin letters, digits and "_".');
     name = isDir ? slug : `${slug}.md`;
   }
   const to = toDir ? `${toDir}/${name}` : name;
   const sameDir = dirname(from) === toDir;
   if (to !== from) {
     const others = fs.readdirSync(toDirAbs).filter((n) => !(sameDir && n === oldName));
-    if (others.some((n) => stem(n).toLowerCase() === stem(name).toLowerCase())) throw new HubError(409, `Имя «${stem(name)}» в целевой папке занято.`);
+    if (others.some((n) => stem(n).toLowerCase() === stem(name).toLowerCase())) throw new HubError(409, 'The name "{name}" is already taken in the target folder.', undefined, { name: stem(name) });
 
-    // тексты читаем до переноса, пишем после — уже по новым путям
+    // texts are read before the move and written after it — already at the new paths
     const docs = allDocs(root).map((p) => ({ old: p, text: fs.readFileSync(path.join(root, ...p.split('/')), 'utf8') }));
     const oldParentAbs = path.dirname(fromAbs);
     const oldMan = readManifest(oldParentAbs);
@@ -338,10 +345,10 @@ export function move(root, from, toDir, { slug, order } = {}) {
   return { path: to, rewritten: 0 };
 }
 
-// ---------- удаление: в корзину проекта ----------
+// ---------- deletion: into the project trash ----------
 export function remove(root, rel) {
   const abs = resolveIn(root, rel);
-  if (!rel || !fs.existsSync(abs)) throw new HubError(404, `Нет такого элемента: ${rel}`);
+  if (!rel || !fs.existsSync(abs)) throw new HubError(404, 'No such item: {path}', undefined, { path: rel });
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
   const dest = path.join(root, TRASH, stamp, ...rel.split('/'));
   fs.mkdirSync(path.dirname(dest), { recursive: true });

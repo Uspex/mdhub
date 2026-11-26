@@ -1,0 +1,30 @@
+// Russian translations: the VPS updater (deploy/update.mjs) — its log and data/update.json (state, steps, errors), in
+// the instance language MDHUB_LANG.
+export default {
+  'code {build}': 'код {build}',
+  'libraries: {cmd}': 'библиотеки: {cmd}',
+  'libraries from package-lock.json': 'библиотеки по package-lock.json',
+  'after switching, {have} is installed, but {need} is required.': 'после переключения стоит {have}, а нужен {need}.',
+  '{why} — rolling back to {build}': '{why} — откат на {build}',
+  'restart after rollback: {error}': 'перезапуск после отката: {error}',
+  '{why}; {version} restored (the failed one is in {path})': '{why}; возвращена {version} (неудачная — в {path})',
+  'after-update.mjs as {user}': 'after-update.mjs от {user}',
+  'after-update.mjs failed ({error})': 'after-update.mjs не прошёл ({error})',
+  'restart: {cmd}': 'перезапуск: {cmd}',
+  'restart failed: {error}': 'перезапуск: {error}',
+  'restart, the new build answers': 'перезапуск, отвечает новая сборка',
+  'after the restart mdhub did not answer with the new build within 30 s': 'после перезапуска mdhub не ответил новой сборкой за 30 с',
+  '{path} is not a git clone; install MDhub with deploy/install.sh.': '{path} — не клон git; поставьте MDhub через deploy/install.sh.',
+  '{path} is not a git clone; nothing to update from.': '{path} — не клон git; обновлять нечем.',
+  'Another check is already running.': 'Уже идёт другая проверка.',
+  'version.json was behind ({old}) — rewritten from git: {new}; restart the service to change its number':
+    'version.json отставал ({old}) — записан по git: {new}; перезапустите службу, чтобы её номер сменился',
+  'No branch {branch}.': 'Нет ветки {branch}.',
+  'The latest is installed: {version}.': 'Стоит последняя: {version}.',
+  '{build} already failed to start: {error}. To retry: --install.': '{build} уже не встал: {error}. Повторить: --install.',
+  'branch {branch} was moved back, to {build} {subject}': 'ветка {branch} переставлена назад, на {build} {subject}',
+  'Available: {version} (installed {current}), changes: {n} — to install: --install.': 'Доступна {version} (стоит {current}), изменений: {n} — поставить: --install.',
+  'installing {version} instead of {current}': 'ставлю {version} вместо {current}',
+  'done: {version}': 'готово: {version}',
+  'error: {error}': 'ошибка: {error}',
+};

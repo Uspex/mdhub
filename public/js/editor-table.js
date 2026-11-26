@@ -1,16 +1,17 @@
-// Таблица в редакторе CodeMirror: показ настоящей таблицей и правка по ячейкам.
-// В файле остаётся обычная markdown-таблица; при правке ячейки меняется одна её строка.
+// Table in the CodeMirror editor: shown as a real table and edited cell by cell.
+// The file keeps a plain markdown table; editing a cell changes only one of its lines.
 import { WidgetType } from '@codemirror/view';
 import { undo, redo } from '@codemirror/commands';
 import { h } from './dom.js';
+import { t } from './i18n.js';
 import { commands, clipboardImages, linkInfo, marksAt, unwrapActive } from './mdcommands.js';
 import { spellAttr } from './settings.js';
-import { parseTable, inlineParts, setCell, addRow, delRow, addCol, delCol, setAlign } from './mdtable.js';
+import { parseTable, inlineParts, tr, setCell, addRow, delRow, addCol, delCol, setAlign } from './mdtable.js';
 
 /**
- * Содержимое ячейки в оформленном виде: жирный, курсив, код, зачёркнутый, ссылки, картинка, перенос <br>.
- * Значки разметки не показываются и при правке: исходный текст каждой части лежит в её data-атрибутах, а текст ячейки
- * для файла собирается из содержимого обратно (cellSource).
+ * Cell content in rendered form: bold, italic, code, strikethrough, links, image, <br> line break.
+ * Markup marks are not shown even while editing: each part's source text lives in its data attributes, and the cell
+ * text for the file is assembled back from the content (cellSource).
  */
 function renderInline(text, hooks, view) {
   return inlineParts(text).map((p) => {
@@ -19,12 +20,12 @@ function renderInline(text, hooks, view) {
     if (p.tag === 'img') {
       const url = hooks.imageUrl?.(p.url), name = p.alt || p.url;
       const box = h('span', { class: 'cm-md-cellimg', contenteditable: 'false' }, url
-        ? h('img', { class: 'cm-md-img', src: url, alt: p.alt, 'data-tip': p.alt || null, onload: () => view.requestMeasure(), onerror: (e) => e.target.replaceWith(`нет файла картинки: ${name}`) })
-        : `картинка из интернета: ${name}`);
+        ? h('img', { class: 'cm-md-img', src: url, alt: p.alt, 'data-tip': p.alt || null, onload: () => view.requestMeasure(), onerror: (e) => e.target.replaceWith(t('No image file: {name}', { name })) })
+        : t('Image from the internet: {name}', { name }));
       Object.assign(box.dataset, { src: p.src, url: p.url, alt: p.alt });
       return box;
     }
-    const el = p.tag === 'a' ? h('span', { class: 'lnk', text: p.text, 'data-tip': 'Щелчок — перейти' }) : h(p.tag, { text: p.text, spellcheck: p.tag === 'code' ? 'false' : null });
+    const el = p.tag === 'a' ? h('span', { class: 'lnk', text: p.text, 'data-tip': t('Click to follow') }) : h(p.tag, { text: p.text, spellcheck: p.tag === 'code' ? 'false' : null });
     Object.assign(el.dataset, { open: p.open, close: p.close, text0: p.text });
     if (p.open2) Object.assign(el.dataset, { open2: p.open2, close2: ']]' });
     if (p.href) el.dataset.href = p.href;
@@ -35,22 +36,22 @@ function renderInline(text, hooks, view) {
 const tidy = (s) => s.replace(/[​﻿]/g, '').replace(/ /g, ' ').replace(/\s*\n\s*/g, ' ');
 const WRAP = { B: '**', STRONG: '**', I: '*', EM: '*', S: '~~', STRIKE: '~~', DEL: '~~', CODE: '`' };
 /**
- * Исходный текст (markdown) ячейки по её содержимому: { text, pos, at }.
- * stop — точка { node, offset }: pos — сколько исходного текста стоит до неё (так выделение переводится в позиции текста).
- * find — число: at — точка { node, offset }, до которой столько исходного текста (обратный перевод).
+ * Source text (markdown) of a cell from its content: { text, pos, at }.
+ * stop — a point { node, offset }: pos — how much source text precedes it (this maps a selection to text positions).
+ * find — a number: at — the point { node, offset } preceded by that much source text (the reverse mapping).
  */
 function cellSource(cell, { stop, find } = {}) {
   let out = '', pos = -1, at = null;
   const element = (n) => {
     const d = n.dataset;
-    if (n.tagName === 'BR') { out += d.src ?? ''; return; } // свой перенос; служебный <br> браузера текстом не считается
-    if (d.src != null) { out += d.src; return; } // картинка: исходный текст как был
+    if (n.tagName === 'BR') { out += d.src ?? ''; return; } // our own line break; the browser's helper <br> does not count as text
+    if (d.src != null) { out += d.src; return; } // image: source text as it was
     const body = tidy(n.textContent);
     let open = '', close = '';
     if (d.open != null) [open, close] = body === d.text0 ? [d.open, d.close] : [d.open2 ?? d.open, d.close2 ?? d.close];
     else if (WRAP[n.tagName]) open = close = WRAP[n.tagName];
     else if (/^(DIV|P)$/.test(n.tagName) && out && !/\s$/.test(out)) out += ' ';
-    if (!body && !n.querySelector('[data-src]')) { walk(n); return; } // оформление без текста значков не оставляет
+    if (!body && !n.querySelector('[data-src]')) { walk(n); return; } // formatting without text leaves no marks behind
     out += open; walk(n); out += close;
   };
   const walk = (parent) => {
@@ -70,14 +71,14 @@ function cellSource(cell, { stop, find } = {}) {
   walk(cell);
   return { text: out, pos: pos < 0 ? out.length : pos, at: at ?? { node: cell, offset: cell.childNodes.length } };
 }
-/** Вид оформления ячейки без её текста: по нему видно, что набранная разметка должна стать оформлением. */
+/** Shape of a cell's formatting without its text: it shows that typed markup should turn into formatting. */
 const shape = (nodes) => nodes.filter((n) => n.nodeType === 1 && !(n.tagName === 'BR' && n.dataset.src == null))
   .map((n) => `${n.tagName}${n.dataset.open ?? ''}${n.dataset.src ?? ''}:${n.dataset.src != null || tidy(n.textContent) ? 1 : 0}`).join('|');
-/** Поставить выделение в ячейке по позициям её исходного текста. */
+/** Set the selection in a cell by positions in its source text. */
 function selectRaw(cell, start, end = start) {
   let a = cellSource(cell, { find: start }).at;
   const b = end === start ? null : cellSource(cell, { find: end }).at;
-  // сразу за оформленной частью, если дальше нет текста, браузер продолжил бы её оформление — оставляем ему пустое место
+  // right after a formatted part with no text beyond it, the browser would extend that formatting — leave it an empty spot
   if (!b && a.node === cell && cell.childNodes[a.offset - 1]?.nodeType === 1 && cell.childNodes[a.offset]?.nodeType !== 3) {
     const pad = document.createTextNode('​');
     cell.childNodes[a.offset - 1].after(pad);
@@ -91,8 +92,8 @@ function selectRaw(cell, start, end = start) {
 }
 
 /**
- * Куда поставить курсор текста под таблицей, которая кончается в позиции to. Строка сразу под таблицей не годится:
- * набранное в ней markdown считает новой строкой таблицы, — поэтому между таблицей и курсором остаётся пустая строка.
+ * Where to put the text caret below a table that ends at position to. The line right below the table won't do:
+ * markdown treats text typed there as a new table row, so an empty line is left between the table and the caret.
  */
 export function belowTable(state, to) {
   const doc = state.doc, len = doc.length, n = doc.lineAt(to).number + 1;
@@ -103,8 +104,8 @@ export function belowTable(state, to) {
 }
 
 /**
- * Куда поставить курсор текста над таблицей, которая начинается в позиции from. Строка вплотную над таблицей не
- * годится: текст в ней склеится с шапкой, и таблица перестанет быть таблицей.
+ * Where to put the text caret above a table that starts at position from. The line right above the table won't do:
+ * text there would merge with the header, and the table would stop being a table.
  */
 export function aboveTable(state, from) {
   const doc = state.doc, n = doc.lineAt(from).number - 1;
@@ -129,18 +130,18 @@ function setup(dom, view, hooks) {
   const at = (r, c) => cells().find((x) => x._r === r && x._c === c);
   const cur = () => { const a = document.activeElement; return a && dom.contains(a) && a.matches('th, td') ? a : null; };
   const cellOf = (e) => (e.target.nodeType === 1 ? e.target : e.target.parentElement)?.closest('th, td');
-  const size = () => { const t = parseTable(dom._src); return { rows: t.rows.length, cols: t.head.length, align: t.align }; };
+  const size = () => { const tb = parseTable(dom._src); return { rows: tb.rows.length, cols: tb.head.length, align: tb.align }; };
   const range = () => { const from = view.posAtDOM(dom); return { from, to: from + dom._src.length }; };
 
   function focusCell(r, c, all = false) {
     const el = at(r, c);
     if (!el) return false;
     el.focus();
-    if (all) placeCaret(el, true); else selectRaw(el, el._raw.length); // в конец, но не внутрь оформления последнего слова
+    if (all) placeCaret(el, true); else selectRaw(el, el._raw.length); // to the end, but not inside the formatting of the last word
     saveSel(el);
     return true;
   }
-  /** Запомнить ячейку и выделение в ней (в позициях её исходного текста): кнопки панели работают с ними и после потери фокуса. */
+  /** Remember the cell and its selection (in source text positions): toolbar buttons use them even after focus is lost. */
   function saveSel(el) {
     const sel = getSelection();
     let start = el._raw.length, end = start;
@@ -151,9 +152,9 @@ function setup(dom, view, hooks) {
     }
     dom._cur = { r: el._r, c: el._c, start, end };
     view.dom._lastCell = dom;
-    hooks.caret?.(); // панель и строка состояния показывают ячейку
+    hooks.caret?.(); // the toolbar and status bar show the cell
   }
-  /** Перенос строки внутри ячейки: в файле это <br>. */
+  /** Line break inside a cell: in the file it is <br>. */
   function insertBreak(el) {
     const sel = getSelection();
     if (!sel.rangeCount || !el.contains(sel.anchorNode)) return;
@@ -161,7 +162,7 @@ function setup(dom, view, hooks) {
     br.dataset.src = '<br>';
     r.deleteContents();
     r.insertNode(br);
-    if (!br.nextSibling || (br.nextSibling.nodeType === 3 && !br.nextSibling.nodeValue)) br.after(h('br')); // без него курсору негде встать на новой строке
+    if (!br.nextSibling || (br.nextSibling.nodeType === 3 && !br.nextSibling.nodeValue)) br.after(h('br')); // without it the caret has nowhere to sit on the new line
     r.setStartAfter(br);
     r.collapse(true);
     sel.removeAllRanges();
@@ -170,29 +171,29 @@ function setup(dom, view, hooks) {
   }
   function build(src) {
     dom._src = src;
-    const t = parseTable(src);
+    const tb = parseTable(src);
     const cell = (tag, r, c, text) => {
       const el = h(tag, { contenteditable: 'true', spellcheck: spellAttr(), lang: 'ru' }, renderInline(text ?? '', hooks, view));
       el._r = r; el._c = c; el._raw = text ?? '';
-      if (t.align[c]) el.style.textAlign = t.align[c];
+      if (tb.align[c]) el.style.textAlign = tb.align[c];
       return el;
     };
     table.replaceChildren(
-      h('thead', null, h('tr', null, t.head.map((x, c) => cell('th', -1, c, x)))),
-      h('tbody', null, t.rows.map((row, r) => h('tr', null, t.head.map((_, c) => cell('td', r, c, row[c]))))),
+      h('thead', null, h('tr', null, tb.head.map((x, c) => cell('th', -1, c, x)))),
+      h('tbody', null, tb.rows.map((row, r) => h('tr', null, tb.head.map((_, c) => cell('td', r, c, row[c]))))),
     );
     setMark(dom._mark);
     unpick();
   }
-  /** Отметить ячейку, в которой лежит выделение текста редактора (найденное поиском): { row, col } или null. */
+  /** Mark the cell containing the editor's text selection (a search hit): { row, col } or null. */
   function setMark(mark) {
     dom._mark = mark ?? null;
     for (const el of cells()) el.classList.toggle('found', !!mark && el._r === mark.row && el._c === mark.col);
     if (mark) at(mark.row, mark.col)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   /**
-   * Записать новый текст таблицы в документ. focus — ячейка { r, c }, в которую вернуть курсор после перестройки;
-   * start и end в нём — что выделить в ней (позиции её исходного текста), иначе выделяется вся ячейка.
+   * Write the new table text to the document. focus — the cell { r, c } to return the caret to after rebuilding;
+   * its start and end — what to select in it (positions in its source text), otherwise the whole cell is selected.
    */
   function apply(next, focus) {
     const prev = dom._src;
@@ -208,7 +209,7 @@ function setup(dom, view, hooks) {
     if (focus && focusCell(focus.r, focus.c, true) && focus.start != null) { const el = at(focus.r, focus.c); selectRaw(el, focus.start, focus.end); saveSel(el); }
     view.requestMeasure();
   }
-  /** Выйти из таблицы в текст: dir -1 — на строку выше, 1 — на строку ниже. */
+  /** Leave the table for the text: dir -1 — to the line above, 1 — to the line below. */
   function leave(dir) {
     const { from, to } = range();
     view.dispatch(dir > 0 ? belowTable(view.state, to) : aboveTable(view.state, from));
@@ -222,42 +223,42 @@ function setup(dom, view, hooks) {
   });
   const align = (a) => (r, c, s) => apply(setAlign(dom._src, c, s.align[c] === a ? '' : a), { r, c });
   const tools = h('div', { class: 'cm-md-tbltools' },
-    btn('+ строка', 'Добавить строку ниже (Enter в последней строке — тоже)', (r, c) => apply(addRow(dom._src, r), { r: r + 1, c })),
-    btn('+ столбец', 'Добавить столбец справа', (r, c) => apply(addCol(dom._src, c), { r, c: c + 1 })),
-    btn('− строка', 'Удалить строку', (r, c, s) => { if (r >= 0) apply(delRow(dom._src, r), { r: Math.min(r, s.rows - 2), c }); }),
-    btn('− столбец', 'Удалить столбец', (r, c, s) => { if (s.cols > 1) apply(delCol(dom._src, c), { r, c: Math.min(c, s.cols - 2) }); }),
+    btn(t('+ row'), t('Add a row below (also Enter in the last row)'), (r, c) => apply(addRow(dom._src, r), { r: r + 1, c })),
+    btn(t('+ column'), t('Add a column to the right'), (r, c) => apply(addCol(dom._src, c), { r, c: c + 1 })),
+    btn(t('− row'), t('Delete the row'), (r, c, s) => { if (r >= 0) apply(delRow(dom._src, r), { r: Math.min(r, s.rows - 2), c }); }),
+    btn(t('− column'), t('Delete the column'), (r, c, s) => { if (s.cols > 1) apply(delCol(dom._src, c), { r, c: Math.min(c, s.cols - 2) }); }),
     h('div', { class: 'tb-sep' }),
-    btn('⇤', 'Столбец по левому краю', align('left')), btn('↔', 'Столбец по центру', align('center')), btn('⇥', 'Столбец по правому краю', align('right')),
+    btn('⇤', t('Align column left'), align('left')), btn('↔', t('Center column'), align('center')), btn('⇥', t('Align column right'), align('right')),
     h('div', { class: 'tb-sep' }),
-    btn('Удалить', 'Удалить таблицу целиком (Ctrl+Z — вернуть)', () => {
+    btn(t('Delete'), t('Delete the whole table (Ctrl+Z to undo)'), () => {
       const { from, to } = range(), doc = view.state.doc, n = doc.lineAt(to).number + 1;
-      // вместе с таблицей уходит её перевод строки, а из двух пустых строк вокруг остаётся одна
+      // the table's line break goes with it, and of the two empty lines around it one remains
       const blankBefore = from === 0 || doc.lineAt(from - 1).text.trim() === '';
       const end = n > doc.lines ? to : blankBefore && doc.line(n).text.trim() === '' && n < doc.lines ? doc.line(n + 1).from : doc.line(n).from;
       view.dispatch({ changes: { from, to: end }, selection: { anchor: from }, userEvent: 'delete' });
       view.focus();
     }));
   const table = h('table', { class: 'cm-md-tbl' });
-  // ---------- картинка в ячейке: щелчок выделяет её и показывает те же кнопки, что у картинки в тексте ----------
-  let picked = null; // выбранная картинка: { r, c, start — где её исходный текст в тексте ячейки, src, url, alt }
+  // ---------- image in a cell: a click selects it and shows the same buttons as an image in the text ----------
+  let picked = null; // selected image: { r, c, start — where its source text is in the cell text, src, url, alt }
   const ibtn = (label, tip, fn) => h('button', {
     class: 'mini-btn', 'data-tip': tip, tabindex: '-1', text: label,
     onmousedown: (e) => e.preventDefault(), onclick: () => { if (picked) fn(picked); },
   });
   const imgTools = h('div', { class: 'cm-md-imgtools cell' },
-    ibtn('Подпись', 'Изменить подпись: она видна при наведении и вместо картинки, если файла нет', async (p) => {
+    ibtn(t('Caption'), t('Edit the caption: it shows on hover and in place of the image if the file is missing'), async (p) => {
       const next = await hooks.imageCaption?.(p.alt);
       if (next == null) return void focusCell(p.r, p.c);
       putImage(p, p.src.replace(/^!\[[^\]]*\]/, () => `![${next.replace(/[\[\]\\|\s]+/g, ' ').trim()}]`));
     }),
-    ibtn('Заменить', 'Выбрать другой файл для этой картинки', async (p) => {
+    ibtn(t('Replace'), t('Choose another file for this image'), async (p) => {
       const href = await hooks.replaceImage?.();
       if (!href) return void focusCell(p.r, p.c);
       putImage(p, p.src.replace(/^(!\[[^\]]*\]\()[^)\s]+/, (m, head) => head + href));
     }),
-    ibtn('Открыть', 'Открыть картинку во вкладке: масштаб, замена файла, удаление. То же — двойной щелчок по картинке', (p) => zoomImage(p.url)),
-    ibtn('Удалить', 'Убрать картинку из ячейки (Ctrl+Z — вернуть). Файл в папке img остаётся', (p) => putImage(p, '')));
-  /** Открыть картинку во вкладке по её адресу из разметки (картинки не из проекта не показываются — и не открываются). */
+    ibtn(t('Open'), t('Open the image in a tab: zoom, replace the file, delete. Same as double-clicking the image'), (p) => zoomImage(p.url)),
+    ibtn(t('Delete'), t('Remove the image from the cell (Ctrl+Z to undo). The file stays in the img folder'), (p) => putImage(p, '')));
+  /** Open an image in a tab by its address from the markup (images outside the project are not shown — nor opened). */
   function zoomImage(src) {
     const url = hooks.imageUrl?.(src);
     if (url) hooks.openImage?.(url);
@@ -279,13 +280,13 @@ function setup(dom, view, hooks) {
     const start = cellSource(el, { stop: { node: atom.parentNode, offset: [...atom.parentNode.childNodes].indexOf(atom) } }).pos;
     picked = { r: el._r, c: el._c, start, src: atom.dataset.src, url: atom.dataset.url, alt: atom.dataset.alt };
     atom.classList.add('sel');
-    // кнопки — над картинкой; если над ней в таблице нет места (первая строка) — под ней
+    // buttons go above the image; if there is no room above it in the table (first row) — below it
     imgTools.style.display = 'flex';
     const a = atom.getBoundingClientRect(), b = dom.getBoundingClientRect(), above = a.top - b.top - imgTools.offsetHeight - 3;
     imgTools.style.left = `${Math.max(0, a.left - b.left)}px`;
     imgTools.style.top = `${above >= 0 ? above : a.bottom - b.top + 3}px`;
   }
-  /** Заменить исходный текст картинки p в её ячейке (пустой текст — убрать картинку). */
+  /** Replace the source text of image p in its cell (empty text removes the image). */
   function putImage(p, next) {
     const el = at(p.r, p.c);
     unpick();
@@ -298,7 +299,7 @@ function setup(dom, view, hooks) {
   dom.addEventListener('focusin', (e) => {
     const el = cellOf(e);
     if (!el) return;
-    // выделение текста редактора внутри таблицы (найденное поиском) снимается: дальше правится ячейка
+    // the editor's text selection inside the table (a search hit) is dropped: from now on the cell is edited
     const s = view.state.selection.main, box = range();
     if (!s.empty && s.from >= box.from && s.to <= box.to) view.dispatch({ selection: { anchor: s.from } });
     saveSel(el);
@@ -306,7 +307,7 @@ function setup(dom, view, hooks) {
   dom.addEventListener('focusout', (e) => {
     const el = cellOf(e);
     unpick();
-    if (el?.isConnected) el.replaceChildren(...renderInline(el._raw, hooks, view)); // убрать служебное, что оставил браузер
+    if (el?.isConnected) el.replaceChildren(...renderInline(el._raw, hooks, view)); // remove helper leftovers from the browser
   });
   dom.addEventListener('input', (e) => {
     const el = cellOf(e);
@@ -315,7 +316,7 @@ function setup(dom, view, hooks) {
     const s = cellSource(el, { stop: caret });
     el._raw = s.text;
     unpick();
-    // набранная разметка («**текст**») сразу становится оформлением, а оформление без текста убирается
+    // typed markup («**текст**») turns into formatting right away, and formatting without text is removed
     if (!e.isComposing && cur() === el) {
       const fresh = renderInline(s.text, hooks, view);
       if (shape(fresh) !== shape([...el.childNodes])) { el.replaceChildren(...fresh); if (caret) selectRaw(el, s.pos); }
@@ -333,7 +334,7 @@ function setup(dom, view, hooks) {
     insertText((e.clipboardData?.getData('text/plain') ?? '').replace(/\s*\r?\n\s*/g, ' '));
   });
   dom.addEventListener('mousedown', (e) => {
-    // щелчок по ссылке в ячейке — переход (как в тексте); правка — курсор в ссылку стрелками и Ctrl+K / «Ссылка»
+    // a click on a link in a cell follows it (as in text); to edit — arrows into the link, then Ctrl+K / «Ссылка» (Link)
     const link = e.button === 0 && !e.shiftKey && !e.altKey && e.target.closest?.('.lnk');
     if (link) { e.preventDefault(); hooks.openLink(link.dataset.href); return; }
     const atom = e.target.closest?.('.cm-md-cellimg');
@@ -367,8 +368,8 @@ function setup(dom, view, hooks) {
   });
 
   /**
-   * Команда панели редактора над ячейкой: те же команды разметки, что и в тексте, над исходным текстом ячейки и
-   * выделением в ней. false — в ячейке такое не делается (заголовки, списки, таблица).
+   * Editor toolbar command on a cell: the same markup commands as in the text, applied to the cell's source text and
+   * its selection. false — not possible in a cell (headings, lists, table).
    */
   dom._cellCmd = (name, args) => {
     const el = cur() ?? at(dom._cur?.r, dom._cur?.c);
@@ -382,23 +383,23 @@ function setup(dom, view, hooks) {
         apply(setCell(dom._src, el._r, el._c, el._raw.slice(0, start) + text + el._raw.slice(end)), { r: el._r, c: el._c, start: a, end: b });
       },
     };
-    if (unwrapActive(field, name, args)) return true; // курсор уже в таком оформлении — кнопка снимает его
+    if (unwrapActive(field, name, args)) return true; // the caret is already in this formatting — the button removes it
     if (name === 'wrap') commands.wrap(field, ...args);
-    else if (name === 'code') commands.wrap(field, '`', '`', 'код');
+    else if (name === 'code') commands.wrap(field, '`', '`', tr('code'));
     else if (name === 'setLink' || name === 'insertLink') commands[name](field, ...args);
     else if (name === 'insert') field.replace(field.selectionStart, field.selectionEnd, args[0]);
     else return false;
     return true;
   };
 
-  /** Ссылка под курсором ячейки или выделение в ней — для окна «Ссылка»; позиции — в тексте ячейки. */
+  /** Link under the cell caret or the selection in it — for the «Ссылка» (Link) dialog; positions are in the cell text. */
   dom._linkInfo = () => {
     const el = cur() ?? at(dom._cur?.r, dom._cur?.c);
     if (!el) return null;
     if (el === cur()) saveSel(el);
     return linkInfo({ value: el._raw, selectionStart: dom._cur.start, selectionEnd: dom._cur.end });
   };
-  /** Ячейка с курсором для панели: { col, text: '', marks, cell: { r, c } } (строку файла добавляет редактор); null — нет ячейки. */
+  /** Cell with the caret for the toolbar: { col, text: '', marks, cell: { r, c } } (editor adds the file line); null — no cell. */
   dom._caretInfo = () => {
     const el = cur() ?? at(dom._cur?.r, dom._cur?.c);
     if (!el || !dom._cur) return null;
@@ -416,7 +417,7 @@ function setup(dom, view, hooks) {
 }
 
 export class TableWidget extends WidgetType {
-  /** mark — ячейка { row, col }, в которой лежит выделение текста редактора (найденное поиском), или null. */
+  /** mark — the cell { row, col } containing the editor's text selection (a search hit), or null. */
   constructor(src, hooks, mark = null) { super(); this.src = src; this.hooks = hooks; this.mark = mark; }
   eq(other) { return other.src === this.src && other.mark?.row === this.mark?.row && other.mark?.col === this.mark?.col; }
   toDOM(view) {

@@ -1,11 +1,11 @@
-// Проверка орфографии словарями Windows (ISpellChecker, Windows 8+) — те же словари, что у Edge, но без его капризов:
-// браузер в длинном поле размечает ошибки только у курсора. Вызывает сервер MDhub (server\desktop.mjs, POST /api/spell).
+// Spell check with Windows dictionaries (ISpellChecker, Windows 8+) — the same dictionaries Edge uses, minus its quirks:
+// in a long field the browser marks errors only near the caret. Called by the MDhub server (server\desktop.mjs, POST /api/spell).
 //
 //   MDhub.exe --spell ru,en-US
-//     stdin  — слова, по одному в строке (UTF-8)
-//     stdout — первая строка «#langs<TAB>ru,en-US» (какие языки есть в Windows), дальше по строке на неверное слово:
-//              «слово<TAB>вариант1|вариант2|…». Слово неверно, если его не принимает ни один из языков; варианты — от
-//              языка, чья азбука подходит слову (кириллица — ru/uk/be/bg/sr, иначе остальные).
+//     stdin  — words, one per line (UTF-8)
+//     stdout — first line "#langs<TAB>ru,en-US" (which languages Windows has), then one line per misspelled word:
+//              "word<TAB>suggestion1|suggestion2|…". A word is misspelled if none of the languages accepts it; suggestions
+//              come from the language whose alphabet fits the word (Cyrillic — ru/uk/be/bg/sr, otherwise the others).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -45,7 +45,7 @@ static class Spell {
       bool good = false;
       foreach (var c in checkers) if (Correct(c, word)) { good = true; break; }
       if (good) continue;
-      // варианты — от языка той же азбуки, что и слово
+      // suggestions come from a language with the same alphabet as the word
       bool cyr = Cyrillic.IsMatch(word);
       ISpellChecker by = null;
       for (int i = 0; i < checkers.Count && by == null; i++) if (CyrLang.IsMatch(tags[i]) == cyr) by = checkers[i];
@@ -59,7 +59,7 @@ static class Spell {
     IEnumSpellingError errors;
     c.Check(word, out errors);
     ISpellingError e;
-    bool ok = errors.Next(out e) != 0; // S_FALSE (1) — ошибок нет
+    bool ok = errors.Next(out e) != 0; // S_FALSE (1) — no errors
     if (e != null) Marshal.ReleaseComObject(e);
     Marshal.ReleaseComObject(errors);
     return ok;
@@ -91,7 +91,7 @@ static class Spell {
     void get_LanguageTag(out IntPtr value);
     void Check([MarshalAs(UnmanagedType.LPWStr)] string text, out IEnumSpellingError value);
     void Suggest([MarshalAs(UnmanagedType.LPWStr)] string word, out IEnumString value);
-    // дальше — Add, Ignore, AutoCorrect, GetOptionValue, …: не нужны, и объявлять их не обязательно (вызовы идут по порядку)
+    // then Add, Ignore, AutoCorrect, GetOptionValue, …: not needed, and declaring them is optional (vtable calls go in order)
   }
 
   [ComImport, Guid("803E3BD4-2828-4410-8290-418D1D73C762"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

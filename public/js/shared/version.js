@@ -1,6 +1,6 @@
-// Номера версий mdhub «X.Y.Z» — общий код сервера, сборки и клиента.
+// mdhub version numbers «X.Y.Z» — code shared by the server, the build and the client.
 
-/** Сравнение номеров: -1, 0, 1. */
+/** Compare numbers: -1, 0, 1. */
 export function compareVersions(a, b) {
   const pa = String(a).split('.').map((x) => parseInt(x, 10) || 0), pb = String(b).split('.').map((x) => parseInt(x, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
@@ -10,20 +10,23 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-/** Следующий номер: последняя часть +1. */
+/** Next number: last part +1. */
 export function bumpPatch(v) {
   const p = String(v).split('.');
   p[p.length - 1] = String((parseInt(p.at(-1), 10) || 0) + 1);
   return p.join('.');
 }
 
-/** Как версия сервера соотносится со своей: { level: 'same'|'old'|'new'|'diff'|'unknown', text }. */
+/**
+ * How the server version relates to ours: { level: 'same'|'old'|'new'|'diff'|'unknown', text }. text — an English source
+ * string: this module is shared with the server and does not translate; the client shows it via t(cmp.text).
+ */
 export function compareBuilds(self, server) {
   if (!server) return null;
-  if (!server.version || !server.build) return { level: 'unknown', text: 'на сервере MDhub без номера версии — обновите его' };
-  if (server.build === self.build) return { level: 'same', text: 'та же версия' };
+  if (!server.version || !server.build) return { level: 'unknown', text: 'the server has MDhub without a version number — update it' };
+  if (server.build === self.build) return { level: 'same', text: 'same version' };
   const c = compareVersions(server.version, self.version);
-  if (c < 0) return { level: 'old', text: 'сервер устарел' };
-  if (c > 0) return { level: 'new', text: 'на сервере новее — обновите MDhub на ПК' };
-  return { level: 'diff', text: 'номер тот же, код другой — соберите новую версию' };
+  if (c < 0) return { level: 'old', text: 'the server is outdated' };
+  if (c > 0) return { level: 'new', text: 'the server is newer — update MDhub on the PC' };
+  return { level: 'diff', text: 'same number, different code — build a new version' };
 }

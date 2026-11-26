@@ -1,8 +1,9 @@
-// Диалоги: форма с полями, подтверждение, выбор файла по названию.
+// Dialogs: form with fields, confirmation, file picker by title.
 import { h, $ } from './dom.js';
 import { slugify } from './shared/slug.js';
+import { t } from './i18n.js';
 
-/** Показать dialog в общем слое окон; возвращает close(value). Esc и щелчок по затемнению закрывают с null. */
+/** Show a dialog in the shared window layer; returns close(value). Esc and a click on the backdrop close with null. */
 export function openOverlay(dialog, onClose) { return open(dialog, onClose); }
 function open(dialog, onClose) {
   const ov = $('#overlay');
@@ -16,10 +17,10 @@ function open(dialog, onClose) {
 }
 
 /**
- * Форма. fields: [{name, label, value, hint, placeholder, type}]; onInput(values, inputs, changedName) — связать поля.
- * submit(values) может бросить ошибку — она покажется в диалоге, диалог останется открыт.
+ * Form. fields: [{name, label, value, hint, placeholder, type}]; onInput(values, inputs, changedName) — link fields.
+ * submit(values) may throw — the error is shown in the dialog and the dialog stays open.
  */
-export function formDialog({ title, fields, okLabel = 'Готово', onInput, submit, danger, focus }) {
+export function formDialog({ title, fields, okLabel = t('Done'), onInput, submit, danger, focus }) {
   return new Promise((resolve) => {
     const inputs = {}, hints = {};
     const err = h('div', { class: 'err' });
@@ -32,7 +33,7 @@ export function formDialog({ title, fields, okLabel = 'Готово', onInput, s
     }), err);
     const ok = h('button', { class: `tb ${danger ? 'danger' : 'accent'}`, text: okLabel });
     const form = h('form', { class: 'dialog' }, h('h2', { text: title }), body,
-      h('div', { class: 'btns' }, h('button', { class: 'tb', type: 'button', text: 'Отмена', onclick: () => close(null) }), ok));
+      h('div', { class: 'btns' }, h('button', { class: 'tb', type: 'button', text: t('Cancel'), onclick: () => close(null) }), ok));
     const close = open(form, resolve);
     form.onsubmit = async (e) => {
       e.preventDefault();
@@ -40,26 +41,26 @@ export function formDialog({ title, fields, okLabel = 'Готово', onInput, s
       try { close((await submit?.(values())) ?? values()); } catch (ex) { err.textContent = ex.message; ok.disabled = false; }
     };
     onInput?.(values(), inputs, null, hints);
-    const first = inputs[focus] ?? Object.values(inputs)[0]; // focus — имя поля, с которого начать
+    const first = inputs[focus] ?? Object.values(inputs)[0]; // focus — name of the field to start with
     first?.focus(); first?.select();
   });
 }
 
-export function confirmDialog({ title, text, okLabel = 'Да', danger }) {
+export function confirmDialog({ title, text, okLabel = t('Yes'), danger }) {
   return new Promise((resolve) => {
     const ok = h('button', { class: `tb ${danger ? 'danger' : 'accent'}`, text: okLabel, onclick: () => close(true) });
     const close = open(h('div', { class: 'dialog' }, h('h2', { text: title }), h('div', { class: 'body' }, h('div', { class: 'text', text })),
-      h('div', { class: 'btns' }, h('button', { class: 'tb', text: 'Отмена', onclick: () => close(null) }), ok)), (v) => resolve(!!v));
+      h('div', { class: 'btns' }, h('button', { class: 'tb', text: t('Cancel'), onclick: () => close(null) }), ok)), (v) => resolve(!!v));
     ok.focus();
   });
 }
 
-/** Выбор файла по названию. files: [{path, title}]. Возвращает файл или null. */
+/** File picker by title. files: [{path, title}]. Returns the file or null. */
 export function pickFile({ title, files }) {
   return new Promise((resolve) => {
     let shown = [], cur = 0;
     const list = h('div', { class: 'pick-list' });
-    const input = h('input', { type: 'text', placeholder: 'Начните вводить название или путь…', spellcheck: 'false', autocomplete: 'off' });
+    const input = h('input', { type: 'text', placeholder: t('Start typing a title or path…'), spellcheck: 'false', autocomplete: 'off' });
     const render = () => {
       const q = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
       shown = files.filter((f) => { const s = `${f.title} ${f.path}`.toLowerCase(); return q.every((w) => s.includes(w)); }).slice(0, 60);
@@ -81,25 +82,25 @@ export function pickFile({ title, files }) {
 }
 
 /**
- * Окно «Ссылка» — адрес в интернете или файл проекта в одном поле. Под полем «Адрес или файл» — файлы проекта,
- * отобранные по набранному; ↑ ↓ и Enter или щелчок выбирают файл, иначе Enter вставляет набранный адрес.
- * files: [{path, title}]. Возвращает { text, href } (href — как набран) или { text, file } или null.
+ * The «Ссылка» (link) dialog — a web address or a project file in a single field. Below the «Адрес или файл» field —
+ * project files filtered by what was typed; ↑ ↓ and Enter or a click pick a file, otherwise Enter inserts the typed
+ * address. files: [{path, title}]. Returns { text, href } (href as typed) or { text, file } or null.
  */
 export function linkDialog({ title, okLabel, text = '', href = '', exists, files }) {
   return new Promise((resolve) => {
     let shown = [], cur = -1, typed = false;
     const err = h('div', { class: 'err' });
-    const textIn = h('input', { type: 'text', value: text, placeholder: 'Что будет видно в документе', spellcheck: 'false', autocomplete: 'off' });
-    const hrefIn = h('input', { type: 'text', value: href, placeholder: 'Название файла или https://…', spellcheck: 'false', autocomplete: 'off' });
+    const textIn = h('input', { type: 'text', value: text, placeholder: t('What the document will show'), spellcheck: 'false', autocomplete: 'off' });
+    const hrefIn = h('input', { type: 'text', value: href, placeholder: t('File title or https://…'), spellcheck: 'false', autocomplete: 'off' });
     const list = h('div', { class: 'link-files' });
     const isUrl = (s) => /^(https?:\/\/|www\.|mailto:)/i.test(s) || /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(s);
     const render = () => {
-      const raw = hrefIn.value.trim(), q = typed ? raw.toLowerCase().split(/\s+/).filter(Boolean) : []; // до набора — все файлы
-      shown = isUrl(raw) && typed ? [] : files.filter((f) => { const s = `${f.title} ${f.path}`.toLowerCase(); return q.every((w) => s.includes(w) || s.includes(slugify(w))); }).slice(0, 50); // «эконом» найдёт и economy.md
+      const raw = hrefIn.value.trim(), q = typed ? raw.toLowerCase().split(/\s+/).filter(Boolean) : []; // before typing — all files
+      shown = isUrl(raw) && typed ? [] : files.filter((f) => { const s = `${f.title} ${f.path}`.toLowerCase(); return q.every((w) => s.includes(w) || s.includes(slugify(w))); }).slice(0, 50); // «эконом» also finds economy.md
       if (!typed || !raw) cur = -1; else cur = Math.min(Math.max(cur, 0), shown.length - 1);
       list.replaceChildren(...(shown.length ? shown.map((f, i) => h('div', { class: `pick-item${i === cur ? ' cur' : ''}`, onmousedown: (e) => e.preventDefault(), onclick: () => pick(f) },
         h('span', { class: 'ico md' }), h('span', { text: f.title }), h('span', { class: 'p', text: f.path })))
-        : [h('div', { class: 'link-none', text: raw && isUrl(raw) ? 'Адрес в интернете — Enter, чтобы вставить.' : 'Файлов с таким названием нет.' })]));
+        : [h('div', { class: 'link-none', text: raw && isUrl(raw) ? t('A web address — press Enter to insert.') : t('No files with this title.') })]));
       list.children[cur]?.scrollIntoView({ block: 'nearest' });
     };
     const pick = (f) => close({ text: textIn.value.trim(), file: f });
@@ -112,18 +113,18 @@ export function linkDialog({ title, okLabel, text = '', href = '', exists, files
     const ok = h('button', { class: 'tb accent', text: okLabel });
     const form = h('form', { class: 'dialog link-dialog' }, h('h2', { text: title }),
       h('div', { class: 'body' },
-        h('label', {}, 'Адрес или файл', hrefIn, h('div', { class: 'hint', text: exists ? 'Пустой адрес — убрать ссылку, текст останется. Щелчок по ссылке в тексте — перейти, значок над ней — изменить.' : 'Начните вводить название файла проекта или вставьте адрес из интернета.' })),
+        h('label', {}, t('Address or file'), hrefIn, h('div', { class: 'hint', text: exists ? t('Empty address — remove the link, the text stays. Click a link in the text — follow it, the icon above it — edit it.') : t('Start typing a project file title or paste a web address.') })),
         list,
-        h('label', {}, 'Текст', textIn, h('div', { class: 'hint', text: 'Пустой текст — будет показано название файла или сам адрес.' })),
+        h('label', {}, t('Text'), textIn, h('div', { class: 'hint', text: t('Empty text — the file title or the address itself is shown.') })),
         err),
-      h('div', { class: 'btns' }, h('button', { class: 'tb', type: 'button', text: 'Отмена', onclick: () => close(null) }), ok));
+      h('div', { class: 'btns' }, h('button', { class: 'tb', type: 'button', text: t('Cancel'), onclick: () => close(null) }), ok));
     const close = open(form, resolve);
     form.onsubmit = (e) => {
       e.preventDefault();
       const v = hrefIn.value.trim();
-      if (!v && !exists) { err.textContent = 'Введите адрес или выберите файл.'; return; }
-      // не адрес и не путь — значит, искали файл и не нашли: не вставлять ссылку в никуда
-      if (v && !isUrl(v) && !/[/.#]/.test(v)) { err.textContent = 'Файла с таким названием нет. Выберите файл из списка или введите адрес.'; return; }
+      if (!v && !exists) { err.textContent = t('Enter an address or choose a file.'); return; }
+      // neither an address nor a path — so a file was searched for and not found: don't insert a link to nowhere
+      if (v && !isUrl(v) && !/[/.#]/.test(v)) { err.textContent = t('There is no file with this title. Choose a file from the list or enter an address.'); return; }
       close({ text: textIn.value.trim(), href: v });
     };
     render();

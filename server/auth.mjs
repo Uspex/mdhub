@@ -1,5 +1,5 @@
-// Вход в mdhub в режиме server: пароль владельца из .env (MDHUB_PASSWORD), сессия — подписанная cookie.
-// Подпись зависит от пароля: сменили пароль в .env — все прежние сессии недействительны.
+// mdhub login in mode server: the owner's password from .env (MDHUB_PASSWORD), session — a signed cookie.
+// The signature depends on the password: change the password in .env and all previous sessions become invalid.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,7 +8,7 @@ export const COOKIE = 'mdhub_session';
 const MAX_FAILS = 5;
 
 export function createAuth(settings) {
-  // ключ подписи: случайный секрет экземпляра (data\session.key) + пароль
+  // signing key: the instance's random secret (data\session.key) + password
   const keyFile = path.join(settings.data, 'session.key');
   let secret;
   try { secret = fs.readFileSync(keyFile); } catch {
@@ -51,7 +51,7 @@ export function createAuth(settings) {
     }
     return req.socket.remoteAddress || '?';
   }
-  /** Проверка пароля с ограничением попыток: 5 неудач — пауза, с каждой следующей вдвое дольше. */
+  /** Password check with attempt limiting: 5 failures — a pause, twice as long with each next one. */
   function login(req, password) {
     const who = ip(req), now = Date.now();
     const f = fails.get(who);
@@ -63,7 +63,7 @@ export function createAuth(settings) {
     fails.set(who, { n, until });
     return { ok: false, wait: until ? Math.ceil((until - now) / 1000) : 0 };
   }
-  /** Токен устройства для синхронизации (заголовок Authorization: Bearer …) → имя устройства или null. */
+  /** Device token for sync (header Authorization: Bearer …) → device name or null. */
   function device(req) {
     const m = /^Bearer\s+(\S+)$/.exec(req.headers.authorization || '');
     if (!m) return null;

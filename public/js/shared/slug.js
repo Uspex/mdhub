@@ -1,5 +1,5 @@
-// Слаг из названия: транслит кириллицы, нижний регистр, разделитель «_».
-// Общий модуль: его импортируют и сервер, и клиент.
+// Slug from a title: Cyrillic transliteration, lower case, «_» separator.
+// Shared module: imported by both the server and the client.
 const CYR = {
   а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm',
   н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch',
@@ -15,12 +15,12 @@ export function slugify(title, max = 60) {
   return s || 'untitled';
 }
 
-/** Слаг годится как имя: только a-z, 0-9 и «_», не пустой. */
+/** A slug is valid as a name: only a-z, 0-9 and «_», not empty. */
 export function isSlug(s) {
   return /^[a-z0-9]+(_[a-z0-9]+)*$/.test(s) && s.length <= 80;
 }
 
-/** Свободное имя: slug, slug_2, slug_3… taken(имя) → занято ли. */
+/** A free name: slug, slug_2, slug_3… taken(name) → whether it's taken. */
 export function uniqueSlug(base, taken) {
   if (!taken(base)) return base;
   for (let i = 2; ; i++) if (!taken(`${base}_${i}`)) return `${base}_${i}`;

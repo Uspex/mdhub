@@ -1,7 +1,7 @@
-// Ссылки между файлами: обычные относительные markdown-ссылки [текст](путь.md).
+// Links between files: plain relative markdown links [text](path.md).
 import { dirname, normalize, relative, isInside } from './paths.js';
 
-/** Диапазоны кода (``` блоки и `строчный код`) — в них ссылки не трогаем. */
+/** Code ranges (``` blocks and `inline code`) — links inside them are left alone. */
 function codeRanges(text) {
   const ranges = [];
   const fence = /^([ \t]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\2[ \t]*$|(?![\s\S]))/gm;
@@ -14,7 +14,7 @@ function codeRanges(text) {
 
 const isExternal = (t) => /^[a-z][a-z0-9+.-]*:/i.test(t) || t.startsWith('//') || t.startsWith('#') || t.startsWith('/') || t === '';
 
-/** Все локальные ссылки текста: [{start, end, path, tail, angle}] — start/end охватывают адрес внутри скобок. */
+/** All local links in the text: [{start, end, path, tail, angle}] — start/end span the address inside the parentheses. */
 export function findLinks(text) {
   const code = codeRanges(text);
   const inCode = (i) => code.some(([a, b]) => i >= a && i < b);
@@ -27,7 +27,7 @@ export function findLinks(text) {
     const p = cut === -1 ? target : target.slice(0, cut);
     if (!p) return;
     let decoded = p;
-    try { decoded = decodeURI(p); } catch { /* оставляем как есть */ }
+    try { decoded = decodeURI(p); } catch { /* leave as is */ }
     out.push({ start, end: start + raw.length, path: decoded, tail: cut === -1 ? '' : target.slice(cut), angle });
   };
   const inline = /\]\(\s*(<[^>\n]*>|[^)\s]+)/g;
@@ -41,9 +41,9 @@ export function findLinks(text) {
 const encode = (p) => p.replace(/ /g, '%20');
 
 /**
- * Переписать ссылки одного файла при перемещении from → to (файла или папки).
- * fileOld / fileNew — путь самого файла до и после (равны, если он не переезжал).
- * Возвращает новый текст или null, если ничего не изменилось.
+ * Rewrite the links of one file when moving from → to (a file or a folder).
+ * fileOld / fileNew — the path of the file itself before and after (equal if it didn't move).
+ * Returns the new text or null if nothing changed.
  */
 export function rewriteLinks(text, fileOld, fileNew, from, to) {
   const links = findLinks(text);
@@ -65,14 +65,14 @@ export function rewriteLinks(text, fileOld, fileNew, from, to) {
   return changed ? out + text.slice(pos) : null;
 }
 
-/** Адрес ссылки из файла fromFile на target (оба — от корня проекта). */
+/** Link address from file fromFile to target (both relative to the project root). */
 export const linkTo = (fromFile, target) => encode(relative(dirname(fromFile), target));
 
-// ---------- ссылка под курсором и её разметка (окно «Ссылка») ----------
+// ---------- link under the caret and its markup (the «Ссылка» dialog) ----------
 const LINK = /(!?)\[((?:\\.|[^\]\\\n])*)\]\(\s*(<[^>\n]*>|[^)\s]*)([^)\n]*)\)/g;
 /**
- * Ссылка [текст](адрес) в строке line, внутри которой лежит диапазон start…end: { from, to, text, href, tail } или null.
- * tail — то, что стоит после адреса (подпись в кавычках); картинки ![…](…) не в счёт.
+ * Link [text](address) in line `line` containing the range start…end: { from, to, text, href, tail } or null.
+ * tail — what follows the address (a quoted title); images ![…](…) don't count.
  */
 export function linkAround(line, start, end = start) {
   for (const m of line.matchAll(LINK)) {
@@ -82,24 +82,24 @@ export function linkAround(line, start, end = start) {
   }
   return null;
 }
-/** Разметка ссылки. Скобки в тексте экранируются; адрес с пробелом или скобкой берётся в угловые скобки. */
+/** Link markup. Brackets in the text are escaped; an address with a space or parenthesis is put in angle brackets. */
 export function linkMarkup(text, href, tail = '') {
   const label = text.replace(/\s*\n\s*/g, ' ').replace(/[\[\]]/g, '\\$&');
   return `[${label}](${/[\s()]/.test(href) ? `<${href}>` : href}${tail})`;
 }
 const FILE_EXT = /\.(md|txt|png|jpe?g|gif|webp|svg|pdf|json|html?|csv|zip)([#?].*)?$/i;
-/** Адрес, набранный без «https://» (www.site.com, site.com/page), дополняется им; пути к файлам не трогаются. */
+/** An address typed without «https://» (www.site.com, site.com/page) gets it prepended; file paths are left alone. */
 export function webHref(href) {
   href = href.trim();
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) || /^[./#?]/.test(href) || FILE_EXT.test(href)) return href;
   return /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?([/?#].*)?$/i.test(href) ? `https://${href}` : href;
 }
 
-/** Оглавление папки: вложенный список ссылок в порядке дерева. node — узел дерева с children. */
+/** Folder table of contents: a nested list of links in tree order. node — a tree node with children. */
 export function folderToc(node, fromFile, depth = 0) {
   let s = '';
   for (const c of node.children || []) {
-    if (c.type === 'asset' || c.extra) continue; // режим «Показывать все файлы»: в оглавление — только md и папки с ними
+    if (c.type === 'asset' || c.extra) continue; // «Показывать все файлы» mode: only md files and folders containing them go into the table of contents
     const pad = '  '.repeat(depth);
     if (c.type === 'file') {
       if (c.path !== fromFile) s += `${pad}- [${c.title}](${linkTo(fromFile, c.path)})\n`;

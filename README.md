@@ -1,82 +1,72 @@
 # MDhub
 
-База знаний в обычных `.md`-файлах: проекты, дерево с человеческими названиями поверх имён файлов, вкладки, редактор с
-оформлением по мере набора, поиск, синхронизация ПК ↔ сервер. Файлы на диске остаются главными — их можно править
-любым редактором, скриптами и агентами, MDhub подхватит правки.
+MDhub is a Markdown editor for your computer and your phone. Work on a project locally on your computer and pick it up
+online — in the mobile app or in a browser.
 
-*A self-hosted knowledge base on plain Markdown files: projects, a tree with human-readable titles over file slugs, tabs,
-a live-formatting editor (CodeMirror 6), search, PC ↔ server sync. UI is in Russian.*
+[Try the demo](https://mdhub.chernoshtan.com/demo) · [Project website](https://mdhub.chernoshtan.com/)
 
-## Возможности
+![The MDhub editor: project tree, tabs, toolbar and a document with lists, tasks, a quote, a table and code](docs/img/editor.png)
 
-- **Файлы — истина.** Названия и порядок хранятся рядом, в `.kb.json` каждой папки; в сами `.md` ничего не пишется.
-  Имена на диске — транслит (`Основной цикл` → `osnovnoy_tsikl.md`), переименование не ломает ссылки.
-- **Редактор** на CodeMirror 6: значки разметки скрыты, таблицы правятся по ячейкам, флажки задач щелчком, картинки
-  вставкой из буфера и перетаскиванием, блоки кода, шапка файла (frontmatter), режим «Разметка» с исходным текстом.
-- **Ссылки между файлами** — обычные относительные markdown-ссылки; при перемещении файла переписываются во всём проекте.
-- **Поиск** по тексту всего проекта, корзина вместо удаления, подхват правок с диска, вкладки.
-- **Сервер** с входом по паролю и синхронизацией с ПК (своя, без сторонних программ; конфликты — копией рядом).
-- **Окно для Windows** (Edge в режиме приложения, открытие `.md` из Проводника) и **приложение для Android** (оболочка
-  над сервером).
-- Сервер — Node.js без зависимостей; у клиента одна библиотека — CodeMirror 6.
+## Why I built MDhub
 
-## Быстрый старт на своём компьютере
+I tried several Markdown editors, but none of them fit the way I work. I needed to edit documents on my computer and
+carry on from my phone.
 
-Нужен [Node.js](https://nodejs.org) 20+.
+I already had my own server for storage and sync. I wanted to use it instead of paying for a separate cloud storage
+subscription. So I built MDhub.
 
-```sh
-git clone https://github.com/Uspex/mdhub.git mdhub/app
-cd mdhub/app
-npm ci --ignore-scripts          # библиотеки редактора; без них будет простое текстовое поле
-node scripts/ctl.mjs start       # → http://127.0.0.1:34901
-```
+## What the editor can do
 
-Код клонируется в `mdhub/app`, а данные экземпляра (`.env`, `data/`, `logs/`) MDhub держит папкой выше — в `mdhub/`.
-Так обновление кода (`git pull`) не трогает ваши проекты и настройки.
+- **Text formatting.** The toolbar has headings, emphasis, lists, task checkboxes and links. The «Разметка» (Markdown)
+  button shows the raw Markdown.
+- **Tables.** Edit the contents of a Markdown table right in its cells.
+- **Images.** Paste an image from the clipboard or drag it into the document. The image file is saved in the project
+  folder.
+- **Folder and file tree.** Reorder sections and give them titles in any language: on disk it is `links_and_images.md`,
+  in the tree — «Ссылки и изображения». For new files MDhub suggests a transliterated, lowercase name with underscores.
+- **Navigation.** Open documents in tabs, follow links between pages and search the whole project at once.
+- **Working alongside AI.** When an agent changes an open document on disk, MDhub picks up the edit. If the editor has
+  unsaved changes, MDhub pauses autosave and reports a conflict.
+- **Computer and Android.** On a PC the project is available offline in a browser or the Windows app. On Android the app
+  opens the project on your server. Sync carries edits both ways.
 
-Управление: `node scripts/ctl.mjs start | stop | restart | status | logs`. Проект — любая папка с `.md`: в списке
-проектов → «Открыть…».
+The interface is in English (default) and Russian — switch it in Settings.
 
-**Окно для Windows:** `node windows/build.mjs --install` — `MDhub.exe`, ярлыки, MDhub в «Открыть с помощью» для `.md`,
-автозапуск (`--no-autostart` — без него, `--uninstall` — убрать, `--prebuilt` — взять готовый exe из `releases/`).
+## Documentation
 
-## Готовые сборки
+- [How MDhub works](docs/how-it-works.md) — where documents are stored and how the editor handles external edits.
 
-В [`releases/`](releases/README.md) — **`MDhub.apk`** для Android (вводите адрес своего сервера при первом запуске) и
-**`MDhub.exe`** — окно для Windows. Там же версии, sha256 и как ставить. Обновляет их `node scripts/release.mjs`.
+### Installation and setup
 
-## Настройки
+- [Running on your computer](docs/local.md) — install the local editor, open it in a browser and connect a project
+  folder.
+- [Windows app](docs/windows.md) — set up a separate editor window and opening Markdown files from Explorer.
+- [Server (VPS) installation](docs/server.md) — deploy MDhub on your own server and set up HTTPS access.
+- [Sync with a PC](docs/sync.md) — link a local folder to a project on the server.
+- [Android app](docs/android.md) — install the APK and connect to your server from your phone.
 
-Всё — через `.env` в папке экземпляра (`mdhub/.env`, образец с пояснениями — [`.env.example`](.env.example)). Без
-`.env` MDhub работает локально: `127.0.0.1:34901`, без входа. Другой файл: `node scripts/ctl.mjs start --env <файл>`.
+### Builds and development
 
-## Сервер
+- [Ready-made builds](releases/README.md) — download the Windows or Android app.
+- [Development and builds](docs/development.md) — run the tests and build your own version of MDhub.
 
-Установка на VPS (Debian / Ubuntu) — одна команда с вопросами по шагам: домен, HTTPS (Let's Encrypt, Cloudflare или свой
-прокси), порт, обновления из git, бэкап.
+## Документация на русском
 
-```sh
-curl -fsSLO https://raw.githubusercontent.com/Uspex/mdhub/master/deploy/install.sh
-sudo bash install.sh
-```
+- [Как устроен MDhub](docs/ru/how-it-works.md) — где хранятся документы и как редактор обрабатывает внешние правки.
 
-Подробно — [`deploy/README.md`](deploy/README.md).
+### Установка и настройка
 
-## Android
+- [Запуск на компьютере](docs/ru/local.md) — установите локальный редактор, откройте его в браузере и подключите папку
+  проекта.
+- [Приложение для Windows](docs/ru/windows.md) — настройте отдельное окно редактора и открытие Markdown-файлов из
+  Проводника.
+- [Установка на VPS](docs/ru/server.md) — разверните MDhub на своём сервере и настройте доступ по HTTPS.
+- [Синхронизация с ПК](docs/ru/sync.md) — свяжите локальную папку с проектом на сервере.
+- [Приложение для Android](docs/ru/android.md) — установите APK и подключитесь к своему серверу с телефона.
 
-Готовый APK — [`releases/android/MDhub.apk`](releases/android/MDhub.apk). Собрать самому:
-`node android/build.mjs [--install]` — APK без Gradle, инструментами Android SDK (build-tools, платформа, JDK из Android
-Studio). Адрес сервера по умолчанию — `MDHUB_ANDROID_SERVER` в `.env`. Ключ подписи создаётся при первой сборке в
-`~/.mdhub/` — храните его: с другим ключом обновление поверх не встанет.
+### Сборки и разработка
 
-## Проверки
+- [Готовые сборки](releases/README.md) — скачайте приложение для Windows или Android.
+- [Разработка и сборка](docs/ru/development.md) — запустите тесты и соберите свою версию MDhub.
 
-```sh
-npm test                            # ядро, синхронизация, версии (node:test)
-node scripts/sync-check.mjs         # сервер и синхронизация на двух экземплярах
-node scripts/update-check.mjs       # обновление сервера из git, с откатами (без сети)
-```
-
-## Лицензия
-
-[MIT](LICENSE).
+[MIT License](LICENSE)

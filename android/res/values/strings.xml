@@ -1,5 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- English (default); Russian — values-ru/strings.xml. The app follows the phone language. -->
 <resources>
     <string name="app_name">MDhub</string>
-    <string name="shortcut_server">Сменить сервер</string>
+    <string name="shortcut_server">Change server</string>
+    <string name="setup_hint">The address of your MDhub server — the editor where your projects live.</string>
+    <string name="setup_label">Server address</string>
+    <string name="setup_connect">Connect</string>
+    <string name="offline_title">Server unavailable</string>
+    <string name="offline_retry">Retry</string>
+    <string name="offline_change">Change server</string>
+    <string name="offline_check">Check your internet connection or the server address.</string>
+    <string name="err_empty">Enter the server address</string>
+    <string name="err_https">An https:// address is required</string>
+    <string name="err_host">This doesn\'t look like a server address</string>
+    <string name="err_network">No connection: %1$s</string>
+    <string name="err_status">The server responded %1$d.</string>
+    <string name="err_cert">The server certificate failed verification.</string>
+    <string name="no_app">Nothing to open it with: %1$s</string>
+    <string name="pick_image">Image</string>
+    <string name="back_again">Press Back again to exit</string>
 </resources>

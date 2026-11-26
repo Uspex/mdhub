@@ -1,17 +1,18 @@
-// Дерево проекта: русские названия поверх слагов, раскрытие папок, перетаскивание для порядка и перемещения.
+// Project tree: Russian titles over slugs, folder expansion, drag and drop for ordering and moving.
 import { h } from './dom.js';
 import { dirname, isInside } from './shared/paths.js';
+import { t } from './i18n.js';
 
 /**
  * cb: open(node), menu(node | null, x, y), move(node, toDir, order), key(node, 'rename' | 'delete')
- * Узлы: 'dir' (extra — папка без md, видна только в режиме «Показывать все файлы»), 'file' — md, 'asset' — прочий файл
- * (только в том же режиме; open получает и его — main.js решает, что с ним делать).
+ * Nodes: 'dir' (extra — a folder without md, visible only in «Показывать все файлы» mode), 'file' — md, 'asset' — other
+ * file (only in that same mode; open receives it too — main.js decides what to do with it).
  */
 const IMG = /.(png|jpe?g|gif|webp|svg)$/i;
 export const isImage = (name) => IMG.test(name);
 export function createTree(el, cb) {
-  // палец: перетаскивания нет (HTML5 drag на касании не работает) — у строк кнопка «⋯» с тем же меню, что по правому щелчку;
-  // переместить и поменять порядок — пунктами меню (main.js)
+  // finger: no drag and drop (HTML5 drag doesn't work on touch) — rows get a «⋯» button with the same menu as right click;
+  // moving and reordering — via menu items (main.js)
   const touch = matchMedia('(pointer: coarse)').matches;
   let root = null, project = '', selected = null, drag = null;
   let expanded = new Set(), openTabs = new Set(), dirtyTabs = new Set(), active = null;
@@ -28,9 +29,9 @@ export function createTree(el, cb) {
 
   function row(node, depth) {
     const isDir = node.type === 'dir', asset = node.type === 'asset', img = asset && isImage(node.name);
-    const tip = asset ? `${node.path} — ${img ? 'картинка: щелчок — открыть во вкладке' : 'MDhub открывает только .md и картинки'}`
-      : node.extra ? `${node.path} — в папке нет .md, видна в режиме «Показывать все файлы»`
-      : node.titled ? node.path : `${node.path} — названия нет, показано имя с диска`;
+    const tip = asset ? (img ? t('{path} — image: click to open in a tab', { path: node.path }) : t('{path} — MDhub opens only .md files and images', { path: node.path }))
+      : node.extra ? t('{path} — no .md in the folder, visible in «Show all files» mode', { path: node.path })
+      : node.titled ? node.path : t('{path} — no title, the name on disk is shown', { path: node.path });
     const r = h('div', {
       class: `row ${isDir ? 'dir' : asset ? 'file asset' : 'file'}${isDir && expanded.has(node.path) ? ' open' : ''}${node.titled ? '' : ' untitled'}${node.extra ? ' extra' : ''}${selected === node.path ? ' sel' : ''}${openTabs.has(node.path) ? ' open-tab' : ''}`,
       style: `padding-left:${6 + depth * (innerWidth <= 760 ? 14 : 18)}px`, draggable: touch || asset ? null : 'true', dataset: { path: node.path },
@@ -39,8 +40,8 @@ export function createTree(el, cb) {
     h('span', { class: 'chev' }),
     h('span', { class: `ico ${isDir ? 'dir' : img ? 'img' : asset ? 'other' : 'md'}` }),
     h('span', { class: 'name', text: node.title }),
-    dirtyTabs.has(node.path) ? h('span', { class: 'mod', 'data-tip': 'Есть несохранённые правки' }) : null,
-    touch ? h('button', { class: 'more', type: 'button', 'aria-label': 'Действия', onclick: (e) => {
+    dirtyTabs.has(node.path) ? h('span', { class: 'mod', 'data-tip': t('Unsaved changes') }) : null,
+    touch ? h('button', { class: 'more', type: 'button', 'aria-label': t('Actions'), onclick: (e) => {
       e.stopPropagation();
       const b = e.currentTarget.getBoundingClientRect();
       selected = node.path; render(); cb.menu(node, b.right, b.bottom + 2);
@@ -78,7 +79,7 @@ export function createTree(el, cb) {
     if (node.type === 'dir') return y < 0.28 ? 'before' : y > 0.72 ? 'after' : 'inside';
     return y < 0.5 ? 'before' : 'after';
   }
-  /** Имена для порядка в .kb.json: прочие файлы в порядке не участвуют. */
+  /** Names for the order in .kb.json: other files don't take part in the order. */
   const ordered = (dir) => dir.children.filter((c) => c.type !== 'asset').map((c) => c.name);
   function clearDrop() { for (const x of el.querySelectorAll('.drop-before,.drop-after,.drop-inside')) x.classList.remove('drop-before', 'drop-after', 'drop-inside'); }
 
@@ -108,12 +109,12 @@ export function createTree(el, cb) {
     const top = el.scrollTop;
     el.replaceChildren();
     if (!root) return;
-    if (!root.children.length) el.append(h('div', { class: 'tree-empty', text: 'В проекте пока нет файлов. Создайте первый кнопкой «Новый файл».' }));
+    if (!root.children.length) el.append(h('div', { class: 'tree-empty', text: t('The project has no files yet. Create the first one with «New file».') }));
     else renderInto(el, root, 0);
     el.scrollTop = top;
   }
 
-  // перетаскивание на свободное место — в корень, в конец
+  // dropping onto empty space — to the root, at the end
   el.ondragover = (e) => { if (drag && dirname(drag.path) !== '') e.preventDefault(); };
   el.ondrop = (e) => { if (!drag) return; e.preventDefault(); cb.move(drag, '', [...ordered(root), drag.name]); };
   el.oncontextmenu = (e) => { e.preventDefault(); cb.menu(null, e.clientX, e.clientY); };
@@ -136,9 +137,9 @@ export function createTree(el, cb) {
       if (selected && !byPath.has(selected)) selected = null;
       render();
     },
-    /** Открытые во вкладках файлы, активный и те, где есть несохранённые правки (точка справа). */
+    /** Files open in tabs, the active one and those with unsaved edits (dot on the right). */
     setTabs(paths, activePath, dirtyPaths = []) { openTabs = new Set(paths); dirtyTabs = new Set(dirtyPaths); active = activePath; render(); },
-    /** Раскрыть папки до файла и выделить его. */
+    /** Expand folders down to the file and select it. */
     reveal(path) {
       for (let d = dirname(path); d; d = dirname(d)) expanded.add(d);
       selected = path; saveExpanded(); render();
@@ -146,7 +147,7 @@ export function createTree(el, cb) {
     },
     node: (path) => byPath.get(path),
     parent: (path) => parentOf.get(path),
-    /** Папка для нового элемента: выбранная папка или папка выбранного файла. */
+    /** Folder for a new item: the selected folder or the selected file's folder. */
     currentDir() {
       const n = byPath.get(selected);
       if (!n || !selected) return '';

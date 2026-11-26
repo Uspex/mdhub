@@ -1,6 +1,6 @@
-// Проверка сервера и синхронизации на ПК: два экземпляра mdhub — «VPS» (режим server, порт 34902) и «ПК» (34903,
-// синхронизируется с ним). Папки — копии «Песочницы» в .tmp\sync-check, документы проектов не трогаются.
-// Запуск: node app/scripts/sync-check.mjs
+// Server and sync check on the PC: two mdhub instances — "VPS" (server mode, port 34902) and "PC" (34903, syncs with
+// it). Folders are copies of the Sandbox project (`pesochnitsa`) in .tmp\sync-check; project documents are not touched.
+// Run: node app/scripts/sync-check.mjs
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -10,8 +10,8 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { scanFiles } from '../server/sync.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); // код: mdhub\app
-const HOME = path.dirname(ROOT); // экземпляр: mdhub (.env, data, logs, .run, .tmp, dist)
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); // code: mdhub\app
+const HOME = path.dirname(ROOT); // instance: mdhub (.env, data, logs, .run, .tmp, dist)
 const BASE = path.join(HOME, '.tmp', 'sync-check');
 const VPS = { port: 34902, dir: path.join(BASE, 'vps') }, PC = { port: 34903, dir: path.join(BASE, 'pc') };
 const PASSWORD = crypto.randomBytes(9).toString('base64url'), TOKEN = crypto.randomBytes(24).toString('base64url');
@@ -19,18 +19,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ok = 0;
 const step = (name) => { ok++; console.log(`✔ ${name}`); };
 
-// ---------- подготовка ----------
+// ---------- setup ----------
 fs.rmSync(BASE, { recursive: true, force: true });
 function setup(inst, env, withSandbox) {
   const docs = path.join(inst.dir, 'docs');
   fs.mkdirSync(path.join(inst.dir, 'data'), { recursive: true });
   if (withSandbox) fs.cpSync(path.join(HOME, '.tmp', 'sandbox'), docs, { recursive: true, filter: (s) => !s.includes('.mdhub_trash') });
   else fs.mkdirSync(docs, { recursive: true });
-  fs.writeFileSync(path.join(inst.dir, 'data', 'projects.json'), JSON.stringify({ projects: [{ id: 'docs', title: 'Проверка', root: docs }] }));
+  fs.writeFileSync(path.join(inst.dir, 'data', 'projects.json'), JSON.stringify({ projects: [{ id: 'docs', title: 'Проверка', root: docs }] })); // i18n-ok — Cyrillic test data
   fs.writeFileSync(path.join(inst.dir, '.env'), Object.entries({ MDHUB_PORT: inst.port, MDHUB_DATA: 'data', ...env }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
   inst.docs = docs;
 }
-// «сервер», как на VPS: вход по паролю, токен устройства
+// a "server" as on the VPS: password login, device token
 setup(VPS, { MDHUB_MODE: 'server', MDHUB_PASSWORD: PASSWORD, MDHUB_SYNC_TOKENS: `pc:${TOKEN}`, MDHUB_HOSTS: `127.0.0.1:${VPS.port},localhost:${VPS.port}` }, false);
 setup(PC, { MDHUB_SYNC_URL: `http://127.0.0.1:${VPS.port}`, MDHUB_SYNC_TOKEN: TOKEN, MDHUB_SYNC_INTERVAL: 3600 }, true);
 
@@ -43,8 +43,8 @@ function start(inst) {
   return waitUp(inst);
 }
 async function waitUp(inst) {
-  for (let i = 0; i < 40; i++) { try { if ((await fetch(`http://127.0.0.1:${inst.port}/api/config`)).ok) return; } catch { /* ещё нет */ } await sleep(150); }
-  throw new Error(`не запустился ${inst.port}:\n${inst.log}`);
+  for (let i = 0; i < 40; i++) { try { if ((await fetch(`http://127.0.0.1:${inst.port}/api/config`)).ok) return; } catch { /* not up yet */ } await sleep(150); }
+  throw new Error(`did not start ${inst.port}:\n${inst.log}`);
 }
 function stop(inst) { inst.proc?.kill(); inst.proc = null; return sleep(300); }
 
@@ -64,25 +64,30 @@ const write = (inst, rel, text) => fs.writeFileSync(path.join(inst.docs, ...rel.
 const exists = (inst, rel) => fs.existsSync(path.join(inst.docs, ...rel.split('/')));
 function same() {
   const a = scanFiles(PC.docs).files, b = scanFiles(VPS.docs).files;
-  assert.deepEqual(a, b, 'папки ПК и сервера разошлись');
+  assert.deepEqual(a, b, 'the PC and server folders diverged');
   return Object.keys(a).length;
 }
 
 try {
   await start(VPS); await start(PC);
 
-  // ---------- защита сервера ----------
+  // ---------- server protection ----------
   assert.equal((await req(VPS, 'GET', '/api/tree?project=docs')).status, 401);
   assert.equal((await req(VPS, 'GET', '/api/projects')).status, 401);
-  // гостю — сразу вход; публичных страниц (лендинг, демо) в MDhub нет
+  // a guest goes straight to login; MDhub has no public pages (landing, demo)
   let guest = await req(VPS, 'GET', '/');
   assert.equal(guest.status, 302); assert.equal(guest.headers.get('location'), '/login');
-  assert.match((await req(VPS, 'GET', '/login')).data, /MDhub — вход/);
-  for (const p of ['/demo', '/about', '/api/demo/bundle', '/landing.html']) assert.equal((await req(VPS, 'GET', p)).status, 404, `${p} — нет`);
+  assert.match((await req(VPS, 'GET', '/login')).data, /MDhub — sign in/); // login.html: English source, translated on the page
+  for (const p of ['/demo', '/about', '/api/demo/bundle', '/landing.html']) assert.equal((await req(VPS, 'GET', p)).status, 404, `${p} — must be absent`);
   assert.equal((await req(VPS, 'PUT', '/api/file', { project: 'docs', path: 'welcome.md', content: 'x', hash: '' })).status, 401);
   assert.equal((await req(VPS, 'GET', '/files/docs/img/x.png')).status, 401);
   assert.equal((await req(VPS, 'GET', '/api/config')).data.authed, false);
-  assert.equal((await req(VPS, 'POST', '/api/login', { password: 'не тот' })).status, 401);
+  // server messages: without X-MDHub-Lang (devices, old clients) — the instance language (MDHUB_LANG, English by
+  // default), with it — in the client's language
+  let wrong = await req(VPS, 'POST', '/api/login', { password: 'не тот' }); // i18n-ok — Cyrillic test data
+  assert.equal(wrong.status, 401); assert.equal(wrong.data.error, 'Wrong password.');
+  wrong = await req(VPS, 'POST', '/api/login', { password: 'не тот' }, { 'X-MDHub-Lang': 'ru' }); // i18n-ok — test data
+  assert.equal(wrong.status, 401); assert.equal(wrong.data.error, 'Неверный пароль.'); // i18n-ok — the Russian translation
   assert.equal((await req(VPS, 'POST', '/api/login', { password: PASSWORD }, { 'X-MDHub': '' })).status, 403);
   assert.equal((await req(VPS, 'POST', '/api/login', { password: PASSWORD }, { Origin: 'https://evil.example' })).status, 403);
   const login = await req(VPS, 'POST', '/api/login', { password: PASSWORD });
@@ -92,136 +97,150 @@ try {
   VPS.cookie = setCookie.split(';')[0];
   assert.equal((await req(VPS, 'GET', '/api/projects')).status, 200);
   assert.match((await req(VPS, 'GET', '/')).data, /id="topbar"/);
+  assert.equal((await req(VPS, 'GET', '/api/tree?project=nope')).data.error, 'Project not found: nope');
+  assert.equal((await req(VPS, 'GET', '/api/tree?project=nope', null, { 'X-MDHub-Lang': 'ru' })).data.error, 'Проект не найден: nope'); // i18n-ok — the Russian translation
   assert.equal((await req(VPS, 'POST', '/api/title', { project: 'docs', path: 'x.md', title: 'x' }, { 'X-MDHub': '' })).status, 403);
   assert.equal((await req(VPS, 'GET', '/api/projects', null, { Cookie: VPS.cookie.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')) })).status, 401);
   assert.equal((await req({ port: VPS.port }, 'GET', '/sync/v1/index?project=docs')).status, 401);
   assert.equal((await req({ port: VPS.port }, 'GET', '/sync/v1/index?project=docs', null, { Authorization: 'Bearer wrong-token' })).status, 401);
   assert.equal((await req({ port: VPS.port }, 'GET', '/sync/v1/file?project=docs&path=../.env', null, { Authorization: `Bearer ${TOKEN}` })).status, 400);
   assert.equal((await req({ port: PC.port }, 'GET', '/sync/v1/index?project=docs', null, { Authorization: `Bearer ${TOKEN}` })).status, 404);
-  // чужой Host (fetch его не подменяет — через http.request)
+  // a foreign Host (fetch won't override it — use http.request)
   const hostStatus = await new Promise((res, rej) => http.get({ host: '127.0.0.1', port: VPS.port, path: '/api/projects', headers: { Host: 'evil.example', Cookie: VPS.cookie } }, (r) => { r.resume(); res(r.statusCode); }).on('error', rej));
   assert.equal(hostStatus, 403);
-  step('сервер на два домена: публичный — только лендинг и демо (вход, API, файлы, синхронизация — 404), редактор — вход /login, без входа 401; неверный пароль, чужой Origin и подделанная cookie — отказ; токен устройства обязателен');
+  assert.match(VPS.log, /login succeeded/); assert.match(VPS.log, /wrong password/); assert.match(VPS.log, / · mode server/);
+  step('server: a guest goes to /login, no public pages (404), without login 401; a wrong password, a foreign Origin and a forged cookie are refused; a device token is required; the log is in English by default');
 
-  // ---------- первая сверка: всё с ПК уходит на пустой сервер ----------
+  // ---------- first sync: everything from the PC goes to the empty server ----------
   assert.equal((await req(PC, 'GET', '/api/sync/status')).data.enabled, true);
-  assert.deepEqual((await req(PC, 'GET', '/api/sync/remotes')).data.projects, [{ id: 'docs', title: 'Проверка' }]);
+  assert.deepEqual((await req(PC, 'GET', '/api/sync/remotes')).data.projects, [{ id: 'docs', title: 'Проверка' }]); // i18n-ok — test data
   await req(PC, 'POST', '/api/sync/link', { project: 'docs', remote: 'docs' });
   let st = await pcSync();
   assert.equal(st.state, 'idle', st.error);
   const n = same();
-  step(`первая сверка: ${n} файлов (md, картинки, .kb.json) ушли на пустой сервер`);
+  step(`first sync: ${n} files (md, images, .kb.json) went to the empty server`);
 
-  // ---------- версия сервера видна на ПК ----------
+  // ---------- the server version is visible on the PC ----------
   const vpsCfg = (await req(VPS, 'GET', '/api/config')).data, pcStatus = (await req(PC, 'GET', '/api/sync/status')).data;
   assert.match(vpsCfg.build, /^[0-9a-f]{12}$/);
   assert.deepEqual(pcStatus.server && { version: pcStatus.server.version, build: pcStatus.server.build }, { version: vpsCfg.version, build: vpsCfg.build });
   assert.deepEqual({ version: pcStatus.self.version, build: pcStatus.self.build }, { version: vpsCfg.version, build: vpsCfg.build });
-  // обновление из git «настроено», если код — клон git (как после deploy/install.sh)
+  // updates from git are "configured" if the code is a git clone (as after deploy/install.sh)
   assert.equal((await req(VPS, 'GET', '/api/update')).data.configured, fs.existsSync(path.join(ROOT, '.git')));
-  step(`версия: ПК видит версию сервера ${vpsCfg.version} · ${vpsCfg.build} (та же, что у себя)`);
+  step(`version: the PC sees the server version ${vpsCfg.version} · ${vpsCfg.build} (the same as its own)`);
 
-  // ---------- правка с ПК через mdhub ----------
-  const f = (await req(PC, 'GET', '/api/file?project=docs&path=primer.md')).data;
-  assert.equal((await req(PC, 'PUT', '/api/file', { project: 'docs', path: 'primer.md', content: f.content + '\nПравка с ПК.\n', hash: f.hash })).status, 200);
-  await sleep(1600); // сверка после правки — сама, через секунду
-  assert.match(read(VPS, 'primer.md'), /Правка с ПК\./); same();
-  step('правка в mdhub на ПК сама уходит на сервер (сверка через секунду после сохранения)');
+  // ---------- edit on the PC via mdhub ----------
+  const f = (await req(PC, 'GET', '/api/file?project=docs&path=formatting_example.md')).data;
+  assert.equal((await req(PC, 'PUT', '/api/file', { project: 'docs', path: 'formatting_example.md', content: f.content + '\nПравка с ПК.\n', hash: f.hash })).status, 200); // i18n-ok — test data
+  await sleep(1600); // sync after an edit runs by itself, one second later
+  assert.match(read(VPS, 'formatting_example.md'), /Правка с ПК\./); same();
+  step('an edit in mdhub on the PC goes to the server by itself (sync one second after saving)');
 
-  // ---------- правка на сервере через mdhub ----------
-  const g = (await req(VPS, 'GET', '/api/file?project=docs&path=shapka.md')).data;
-  await req(VPS, 'PUT', '/api/file', { project: 'docs', path: 'shapka.md', content: g.content + '\nПравка с телефона.\n', hash: g.hash });
-  await req(VPS, 'POST', '/api/create', { project: 'docs', dir: '', title: 'Заметка с телефона', kind: 'file' });
+  // ---------- edit on the server via mdhub ----------
+  const g = (await req(VPS, 'GET', '/api/file?project=docs&path=frontmatter_example.md')).data;
+  await req(VPS, 'PUT', '/api/file', { project: 'docs', path: 'frontmatter_example.md', content: g.content + '\nПравка с телефона.\n', hash: g.hash }); // i18n-ok — test data
+  await req(VPS, 'POST', '/api/create', { project: 'docs', dir: '', title: 'Заметка с телефона', kind: 'file' }); // i18n-ok — test data
   st = await pcSync();
-  assert.match(read(PC, 'shapka.md'), /Правка с телефона\./);
+  assert.match(read(PC, 'frontmatter_example.md'), /Правка с телефона\./);
   assert.ok(exists(PC, 'zametka_s_telefona.md')); same();
   assert.match(read(PC, '.kb.json'), /Заметка с телефона/);
-  step('правка и новый файл в mdhub на сервере приходят на ПК вместе с названием в .kb.json');
+  step('an edit and a new file in mdhub on the server reach the PC together with the title in .kb.json');
 
-  // ---------- правка агентом в обход mdhub ----------
-  write(PC, 'osnovnoy_tsikl.md', read(PC, 'osnovnoy_tsikl.md') + '\nДописал агент.\n');
+  // ---------- edit by an agent bypassing mdhub ----------
+  write(PC, 'main_loop.md', read(PC, 'main_loop.md') + '\nДописал агент.\n'); // i18n-ok — test data
   await pcSync();
-  assert.match(read(VPS, 'osnovnoy_tsikl.md'), /Дописал агент\./); same();
-  step('правка файла на диске в обход mdhub уходит на сервер');
+  assert.match(read(VPS, 'main_loop.md'), /Дописал агент\./); same();
+  step('an edit of a file on disk bypassing mdhub goes to the server');
 
-  // ---------- конфликт ----------
-  write(PC, 'primer.md', 'Версия ПК\n');
-  write(VPS, 'primer.md', 'Версия сервера\n');
+  // ---------- conflict ----------
+  const PC_TEXT = 'Версия ПК\n', VPS_TEXT = 'Версия сервера\n'; // i18n-ok — Cyrillic test data
+  write(PC, 'formatting_example.md', PC_TEXT);
+  write(VPS, 'formatting_example.md', VPS_TEXT);
   st = await pcSync();
   await pcSync();
   const copy = st.conflicts.at(-1)?.copy;
-  assert.ok(copy && /^primer\.konflikt-\d\d-\d\d-\d{4}-\d{4}\.md$/.test(copy), JSON.stringify(st.conflicts));
-  assert.equal(read(PC, 'primer.md'), 'Версия ПК\n');
-  assert.equal(read(VPS, 'primer.md'), 'Версия ПК\n');
-  assert.equal(read(PC, copy), 'Версия сервера\n');
-  assert.equal(read(VPS, copy), 'Версия сервера\n'); same();
-  step(`одновременная правка: под своим именем — версия ПК, серверная — рядом (${copy}) с обеих сторон`);
+  assert.ok(copy && /^formatting_example\.konflikt-\d\d-\d\d-\d{4}-\d{4}\.md$/.test(copy), JSON.stringify(st.conflicts));
+  assert.equal(read(PC, 'formatting_example.md'), PC_TEXT);
+  assert.equal(read(VPS, 'formatting_example.md'), PC_TEXT);
+  assert.equal(read(PC, copy), VPS_TEXT);
+  assert.equal(read(VPS, copy), VPS_TEXT); same();
+  step(`simultaneous edit: the PC version keeps the name, the server one lies next to it (${copy}) on both sides`);
 
-  // ---------- конфликт манифестов сливается ----------
-  await req(PC, 'POST', '/api/title', { project: 'docs', path: 'primer.md', title: 'Пример (ПК)' });
-  await req(VPS, 'POST', '/api/title', { project: 'docs', path: 'shapka.md', title: 'Шапка (сервер)' });
+  // ---------- a manifest conflict is merged ----------
+  await req(PC, 'POST', '/api/title', { project: 'docs', path: 'formatting_example.md', title: 'Пример (ПК)' }); // i18n-ok — test data
+  await req(VPS, 'POST', '/api/title', { project: 'docs', path: 'frontmatter_example.md', title: 'Шапка (сервер)' }); // i18n-ok — test data
   await sleep(1600); await pcSync();
   for (const inst of [PC, VPS]) { const m = read(inst, '.kb.json'); assert.match(m, /Пример \(ПК\)/); assert.match(m, /Шапка \(сервер\)/); }
   same();
-  step('названия, изменённые с обеих сторон в одной папке, сливаются в .kb.json без конфликта');
+  step('titles changed on both sides in one folder are merged in .kb.json without a conflict');
 
-  // ---------- удаление и перемещение ----------
+  // ---------- deletion and move ----------
   await req(VPS, 'POST', '/api/delete', { project: 'docs', path: 'zametka_s_telefona.md' });
   await pcSync();
   assert.ok(!exists(PC, 'zametka_s_telefona.md'));
   const trashed = fs.readdirSync(path.join(PC.docs, '.mdhub_trash'));
   assert.ok(trashed.some((d) => fs.existsSync(path.join(PC.docs, '.mdhub_trash', d, 'zametka_s_telefona.md'))));
-  const mv = await req(PC, 'POST', '/api/move', { project: 'docs', from: 'osnovnoy_tsikl.md', toDir: 'design' });
+  const mv = await req(PC, 'POST', '/api/move', { project: 'docs', from: 'main_loop.md', toDir: 'design' });
   assert.equal(mv.status, 200, JSON.stringify(mv.data));
   await sleep(1600); await pcSync();
-  assert.ok(!exists(VPS, 'osnovnoy_tsikl.md') && exists(VPS, 'design/osnovnoy_tsikl.md')); same();
-  step('удаление на сервере — на ПК файл в корзине .mdhub_trash; перемещение на ПК — на сервере файл переехал');
+  assert.ok(!exists(VPS, 'main_loop.md') && exists(VPS, 'design/main_loop.md')); same();
+  step('a deletion on the server — on the PC the file is in the .mdhub_trash bin; a move on the PC — the file moved on the server');
 
-  // ---------- удалили с одной стороны, правили с другой ----------
-  write(VPS, 'shapka.md', read(VPS, 'shapka.md') + '\nЕщё правка на сервере.\n');
-  fs.rmSync(path.join(PC.docs, 'shapka.md'));
+  // ---------- deleted on one side, edited on the other ----------
+  write(VPS, 'frontmatter_example.md', read(VPS, 'frontmatter_example.md') + '\nЕщё правка на сервере.\n'); // i18n-ok — test data
+  fs.rmSync(path.join(PC.docs, 'frontmatter_example.md'));
   await pcSync();
-  assert.match(read(PC, 'shapka.md'), /Ещё правка на сервере\./); same();
-  step('удалён на ПК, но правился на сервере — правка возвращается на ПК');
+  assert.match(read(PC, 'frontmatter_example.md'), /Ещё правка на сервере\./); same();
+  step('deleted on the PC but edited on the server — the edit comes back to the PC');
 
-  // ---------- нет связи ----------
+  // ---------- no connection ----------
   await stop(VPS);
-  write(PC, 'primer.md', 'Правка без связи\n');
+  const OFFLINE = 'Правка без связи\n'; // i18n-ok — Cyrillic test data
+  write(PC, 'formatting_example.md', OFFLINE);
   st = await pcSync();
   assert.equal(st.state, 'error'); assert.ok(st.error);
   await start(VPS);
   st = await pcSync();
   assert.equal(st.state, 'idle', st.error);
-  assert.equal(read(VPS, 'primer.md'), 'Правка без связи\n'); same();
-  step('сервер недоступен — состояние «ошибка», правка ждёт; сервер вернулся — правка дошла');
+  assert.equal(read(VPS, 'formatting_example.md'), OFFLINE); same();
+  step('the server is unavailable — state "error", the edit waits; the server is back — the edit arrived');
 
-  // ---------- сессия переживает перезапуск, смена пароля её сбрасывает ----------
+  // ---------- the session survives a restart, a password change resets it ----------
   assert.equal((await req(VPS, 'GET', '/api/projects')).status, 200);
   await stop(VPS);
   fs.writeFileSync(path.join(VPS.dir, '.env'), fs.readFileSync(path.join(VPS.dir, '.env'), 'utf8').replace(PASSWORD, PASSWORD + 'x'));
   await start(VPS);
   assert.equal((await req(VPS, 'GET', '/api/projects')).status, 401);
-  step('сессия держится после перезапуска сервера; смена пароля в .env её сбрасывает');
+  step('the session survives a server restart; a password change in .env resets it');
 
-  // ---------- ограничение попыток ----------
+  // ---------- login rate limiting ----------
   const codes = [];
-  for (let i = 0; i < 6; i++) codes.push((await req(VPS, 'POST', '/api/login', { password: 'неверный' })).status);
+  for (let i = 0; i < 6; i++) codes.push((await req(VPS, 'POST', '/api/login', { password: 'неверный' })).status); // i18n-ok — test data
   assert.deepEqual(codes, [401, 401, 401, 401, 429, 429]);
   assert.equal((await req(VPS, 'POST', '/api/login', { password: PASSWORD + 'x' })).status, 429);
-  step('5 неверных паролей — пауза, во время паузы не пускает и с верным');
+  step('5 wrong passwords — a pause; during the pause even the right one is refused');
 
-  // ---------- без пароля сервер не стартует ----------
-  const bad = path.join(BASE, 'bad.env');
-  fs.writeFileSync(bad, 'MDHUB_MODE=server\nMDHUB_PORT=34904\nMDHUB_PASSWORD=short\n');
-  const r = spawn(process.execPath, [path.join(ROOT, 'server', 'main.mjs'), '--env', bad], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
-  let out = ''; r.stderr.on('data', (d) => { out += d; });
-  const code = await new Promise((res) => r.on('exit', res));
-  assert.equal(code, 1); assert.match(out, /MDHUB_PASSWORD/);
-  step('режим server без пароля (или с паролем короче 8) не запускается');
+  // ---------- the server won't start without a password ----------
+  // the error is in the instance language: English by default, Russian with MDHUB_LANG=ru; an unknown language — refused
+  const badStart = async (extra) => {
+    const bad = path.join(BASE, 'bad.env');
+    fs.writeFileSync(bad, `MDHUB_MODE=server\nMDHUB_PORT=34904\nMDHUB_PASSWORD=short\n${extra}`);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('MDHUB_')));
+    const r = spawn(process.execPath, [path.join(ROOT, 'server', 'main.mjs'), '--env', bad], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = ''; r.stderr.on('data', (d) => { out += d; });
+    return { code: await new Promise((res) => r.on('exit', res)), out };
+  };
+  let b = await badStart('');
+  assert.equal(b.code, 1); assert.match(b.out, /Server mode: set MDHUB_PASSWORD/);
+  b = await badStart('MDHUB_LANG=ru\n');
+  assert.equal(b.code, 1); assert.match(b.out, /Режим server: задайте MDHUB_PASSWORD/); // i18n-ok — the Russian translation
+  b = await badStart('MDHUB_LANG=de\n');
+  assert.equal(b.code, 1); assert.match(b.out, /MDHUB_LANG: expected en or ru/);
+  step('server mode without a password (or with one shorter than 8) does not start; the message is in MDHUB_LANG');
 
-  console.log(`\nВсе проверки прошли: ${ok}.`);
+  console.log(`\nAll checks passed: ${ok}.`);
 } catch (e) {
-  console.error(`\n✘ ${e.stack}\n--- лог VPS ---\n${VPS.log}\n--- лог ПК ---\n${PC.log}`);
+  console.error(`\n✘ ${e.stack}\n--- VPS log ---\n${VPS.log}\n--- PC log ---\n${PC.log}`);
   process.exitCode = 1;
 } finally {
   await stop(VPS); await stop(PC);

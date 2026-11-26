@@ -1,4 +1,5 @@
-// Версия mdhub: номера и сравнение (public/js/shared/version.js), версия из git, штамп и запасной отпечаток (server/version.mjs).
+// mdhub version: numbers and comparison (public/js/shared/version.js), version from git, stamp and fallback fingerprint
+// (server/version.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { versionInfo, gitVersion, stamp, buildId } from '../server/version.mjs';
 import { compareVersions, compareBuilds } from '../public/js/shared/version.js';
 
-test('номера версий и сравнение сборок', () => {
+test('version numbers and build comparison', () => {
   assert.equal(compareVersions('0.1.9', '0.1.10'), -1);
   assert.equal(compareVersions('0.2.0', '0.1.99'), 1);
   assert.equal(compareVersions('1.0', '1.0.0'), 0);
@@ -38,7 +39,7 @@ const g = (repo, ...args) => {
   return r.stdout.trim();
 };
 
-test('без git: номер из mdhub.config.json и отпечаток файлов (не зависит от CRLF)', () => {
+test('without git: number from mdhub.config.json and a file fingerprint (CRLF-independent)', () => {
   const { repo, app } = fakeRepo();
   try {
     const v = versionInfo(app, { fresh: true });
@@ -52,20 +53,20 @@ test('без git: номер из mdhub.config.json и отпечаток фай
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 });
 
-test('из git: X.Y.<число коммитов>, сборка — хеш коммита, правки не в git, штамп', { skip: !hasGit && 'нет git' }, () => {
+test('from git: X.Y.<commit count>, build is the commit hash, uncommitted changes, stamp', { skip: !hasGit && 'no git' }, () => {
   const { repo, app } = fakeRepo();
   try {
     g(repo, 'init', '-q', '-b', 'master');
-    g(repo, 'add', '.'); g(repo, 'commit', '-qm', 'первый');
+    g(repo, 'add', '.'); g(repo, 'commit', '-qm', 'first');
     fs.appendFileSync(path.join(app, 'public', 'a.js'), '// 2\n');
     g(repo, 'commit', '-qam', 'второй коммит');
     const head = g(repo, 'rev-parse', 'HEAD');
     let v = versionInfo(app, { fresh: true });
     assert.deepEqual([v.source, v.version, v.build, v.subject, v.dirty], ['git', '0.3.2', head.slice(0, 12), 'второй коммит', false]);
     assert.equal(gitVersion(app, 'HEAD~1').version, '0.3.1');
-    fs.appendFileSync(path.join(app, 'server', 'main.mjs'), '// правка\n');
+    fs.appendFileSync(path.join(app, 'server', 'main.mjs'), '// edit\n');
     assert.equal(versionInfo(app, { fresh: true }).dirty, true);
-    // штамп (VPS): версия берётся из него, git не нужен
+    // stamp (VPS): the version is taken from it, git is not needed
     const s = stamp(app);
     assert.equal(s.build, head.slice(0, 12));
     fs.rmSync(path.join(repo, '.git'), { recursive: true, force: true });

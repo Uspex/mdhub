@@ -1,9 +1,11 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en" translate="no" class="notranslate">
 <head>
   <meta charset="utf-8">
+  <!-- the interface has its own languages; browser auto-translation would also rewrite documents -->
+  <meta name="google" content="notranslate">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MDhub — вход</title>
+  <title data-i18n-doc="MDhub — sign in">MDhub — sign in</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="css/app.css">
   <style>
@@ -18,15 +20,19 @@
     .login button { width: 100%; background: var(--accent); border: 1px solid transparent; border-radius: var(--radius); padding: 7px; color: var(--accent-ink); font-weight: 600; cursor: pointer; }
     .login button:hover { background: var(--accent-soft); }
     .login button:disabled { opacity: 0.5; cursor: default; }
+    .login .login-lang { display: flex; justify-content: center; gap: 4px; margin-top: 12px; }
+    .login .login-lang a { color: var(--text-dim); text-decoration: none; padding: 2px 8px; border-radius: 4px; cursor: pointer; }
+    .login .login-lang a.on { color: var(--text-hi); background: var(--hover2); }
   </style>
 </head>
 <body>
   <form class="login" id="login">
     <div class="login-logo">MD<span>hub</span></div>
-    <label for="pw">Пароль</label>
+    <label for="pw" data-i18n="Password">Password</label>
     <input id="pw" type="password" autocomplete="current-password" autofocus required>
     <div class="err" id="err"></div>
-    <button id="ok">Войти</button>
+    <button id="ok" data-i18n="Sign in">Sign in</button>
+    <div class="login-lang" id="lang"></div>
   </form>
   <script type="module" src="js/login.js"></script>
 </body>

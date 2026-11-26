@@ -1,14 +1,16 @@
-// Синхронизация папок проекта ПК ↔ сервер (VPS). Без внешних пакетов.
+// Syncing project folders PC ↔ server (VPS). No external packages.
 //
-// Сервер (режим server) отдаёт устройствам API /sync/v1/* по токену из .env (MDHUB_SYNC_TOKENS).
-// ПК (MDHUB_SYNC_URL + MDHUB_SYNC_TOKEN) раз в N секунд и после правок сверяет каждый привязанный проект по трём
-// состояниям: своё, серверное и последнее общее (base, хранится в data\sync\<проект>.json, не в папке проекта).
-// Изменено с одной стороны — переносится на другую; с обеих — своя версия остаётся под своим именем, серверная
-// кладётся рядом как «имя.konflikt-ДД-ММ-ГГГГ-ЧЧММ.md»; .kb.json при конфликте сливается. Удалённое уходит в корзину.
+// The server (mode server) serves the /sync/v1/* API to devices using a token from .env (MDHUB_SYNC_TOKENS).
+// The PC (MDHUB_SYNC_URL + MDHUB_SYNC_TOKEN) every N seconds and after edits reconciles each linked project by three
+// states: its own, the server's and the last common one (base, stored in data\sync\<project>.json, not in the project
+// folder). Changed on one side — carried over to the other; on both — the own version stays under its name, the
+// server's is put next to it as «name.konflikt-DD-MM-YYYY-HHMM.md»; .kb.json is
+// merged on conflict. Deleted files go to the trash.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { HubError } from './store.mjs';
+import { tr, trSrv } from './i18n.mjs';
 
 export const TRASH = '.mdhub_trash';
 export const FILE_MAX = 15 * 1024 * 1024;
@@ -17,25 +19,25 @@ const BAD_SEG = /[\\/:*?"<>|\x00-\x1f]/;
 
 export const hashOf = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
-// ---------- что синхронизируется ----------
-// Всё в папке проекта, кроме скрытого (с точки): исключение — манифесты .kb.json. Так не уходят .mdhub_trash, .git,
-// .obsidian, временные файлы записи; node_modules пропускается отдельно.
+// ---------- what is synced ----------
+// Everything in the project folder except hidden files (starting with a dot), with the exception of .kb.json manifests.
+// So .mdhub_trash, .git, .obsidian and temporary write files are not sent; node_modules is skipped separately.
 const skipName = (name, isDir) => (name.startsWith('.') ? isDir || name !== MANIFEST : isDir && name === 'node_modules');
 
-/** Абсолютный путь синхронизируемого файла; всё, что не прошло бы обход, отвергается. */
+/** Absolute path of a synced file; anything the walk would not pass is rejected. */
 export function syncPath(root, rel) {
-  if (typeof rel !== 'string' || !rel) throw new HubError(400, 'Путь не задан.');
+  if (typeof rel !== 'string' || !rel) throw new HubError(400, 'No path given.');
   const segs = rel.split('/');
   segs.forEach((s, i) => {
     const last = i === segs.length - 1;
-    if (!s || s === '.' || s === '..' || BAD_SEG.test(s) || s.endsWith(' ') || s.endsWith('.') || skipName(s, !last)) throw new HubError(400, `Недопустимый путь: ${rel}`);
+    if (!s || s === '.' || s === '..' || BAD_SEG.test(s) || s.endsWith(' ') || s.endsWith('.') || skipName(s, !last)) throw new HubError(400, 'Invalid path: {path}', undefined, { path: rel });
   });
   const abs = path.join(root, ...segs);
-  if (!abs.startsWith(root + path.sep)) throw new HubError(400, `Путь вне проекта: ${rel}`);
+  if (!abs.startsWith(root + path.sep)) throw new HubError(400, 'Path outside the project: {path}', undefined, { path: rel });
   return abs;
 }
 
-/** Список файлов проекта с хешами. cache: {rel: {size, mtimeMs, hash}} — чтобы не перечитывать неизменённое. */
+/** List of project files with hashes. cache: {rel: {size, mtimeMs, hash}} — to avoid re-reading unchanged files. */
 export function scanFiles(root, cache = {}) {
   const files = {}, nextCache = {}, skipped = [];
   (function walk(dirAbs, rel) {
@@ -73,14 +75,14 @@ function trashFile(root, rel, tag) {
   const dest = path.join(root, TRASH, `${stamp()}-${tag}`, ...rel.split('/'));
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.renameSync(abs, dest);
-  // опустевшие папки за файлом не оставляем
+  // do not leave emptied folders behind the file
   for (let d = path.dirname(abs); d.startsWith(root + path.sep); d = path.dirname(d)) {
     try { if (fs.readdirSync(d).length) break; fs.rmdirSync(d); } catch { break; }
   }
 }
 
-// ---------- сервер: API для устройств ----------
-/** Обработчик /sync/v1/*. deps: { projects(): [{id,title,root}], projectRoot(id) }. */
+// ---------- server: API for devices ----------
+/** Handler for /sync/v1/*. deps: { projects(): [{id,title,root}], projectRoot(id) }. */
 export function createSyncServer(deps) {
   return {
     'GET /sync/v1/projects': () => ({ projects: deps.projects().map(({ id, title }) => ({ id, title })) }),
@@ -88,17 +90,17 @@ export function createSyncServer(deps) {
     'GET /sync/v1/index': (q) => { const r = scanFiles(deps.projectRoot(q.project)); return { files: r.files, skipped: r.skipped }; },
     'GET /sync/v1/file': (q) => {
       const abs = syncPath(deps.projectRoot(q.project), q.path);
-      if (!fs.existsSync(abs)) throw new HubError(404, `Нет файла: ${q.path}`);
+      if (!fs.existsSync(abs)) throw new HubError(404, 'File not found: {path}', undefined, { path: q.path });
       const buf = fs.readFileSync(abs);
       return { hash: hashOf(buf), data: buf.toString('base64') };
     },
-    // запись с проверкой версии: base — хеш, который устройство видело на сервере (null — файла не было)
+    // write with a version check: base — the hash the device saw on the server (null — there was no file)
     'PUT /sync/v1/file': (q, b) => {
       const root = deps.projectRoot(b.project), abs = syncPath(root, b.path);
       const cur = currentHash(abs);
-      if (cur !== (b.base ?? null)) throw new HubError(409, 'Файл на сервере изменился.', { hash: cur });
+      if (cur !== (b.base ?? null)) throw new HubError(409, 'The file has changed on the server.', { hash: cur });
       const buf = Buffer.from(String(b.data ?? ''), 'base64');
-      if (buf.length > FILE_MAX) throw new HubError(413, 'Файл больше 15 МБ.');
+      if (buf.length > FILE_MAX) throw new HubError(413, 'The file is larger than 15 MB.');
       writeAtomic(abs, buf);
       deps.changed?.(b.project);
       return { hash: hashOf(buf) };
@@ -107,7 +109,7 @@ export function createSyncServer(deps) {
       const root = deps.projectRoot(b.project), abs = syncPath(root, b.path);
       const cur = currentHash(abs);
       if (cur === null) return { deleted: false };
-      if (cur !== b.base) throw new HubError(409, 'Файл на сервере изменился.', { hash: cur });
+      if (cur !== b.base) throw new HubError(409, 'The file has changed on the server.', { hash: cur });
       trashFile(root, b.path, 'sync');
       deps.changed?.(b.project);
       return { deleted: true };
@@ -115,25 +117,25 @@ export function createSyncServer(deps) {
   };
 }
 
-// ---------- сверка: чистая логика ----------
+// ---------- reconciliation: pure logic ----------
 /**
- * Решение по одному файлу. local, remote, base — хеши или null (файла нет / не было при прошлой сверке).
+ * Decision for a single file. local, remote, base — hashes or null (no file / it did not exist at the last sync).
  * → 'same' | 'pull' | 'push' | 'delete-local' | 'delete-remote' | 'conflict'
  */
 export function decide(local, remote, base) {
   if (local === remote) return 'same';
   if (local === base) return remote === null ? 'delete-local' : 'pull';
   if (remote === base) return local === null ? 'delete-remote' : 'push';
-  // изменено с обеих сторон
-  if (local === null) return 'pull';   // у нас удалили, на сервере правили — правка возвращается
-  if (remote === null) return 'push';  // и наоборот
+  // changed on both sides
+  if (local === null) return 'pull';   // deleted here, edited on the server — the edit comes back
+  if (remote === null) return 'push';  // and vice versa
   return 'conflict';
 }
 
 /**
- * Слияние манифестов .kb.json по трём версиям (base — последняя общая или null). Для названия папки, каждого названия
- * файла и порядка: менялось с одной стороны — берётся оттуда, с обеих — своё главнее. В порядке при правке с обеих
- * сторон — свой порядок без убранного на сервере, затем добавленное на сервере.
+ * Three-way merge of .kb.json manifests (base — the last common one or null). For the folder title, each file title
+ * and the order: changed on one side — taken from there; on both — own wins. For the order edited on both sides — own
+ * order minus what was removed on the server, then what was added on the server.
  */
 export function mergeManifests(localBuf, remoteBuf, baseBuf = null) {
   const parse = (buf) => { try { const m = JSON.parse(buf.toString('utf8')); return m && typeof m === 'object' ? m : {}; } catch { return {}; } };
@@ -161,7 +163,7 @@ export function mergeManifests(localBuf, remoteBuf, baseBuf = null) {
   return Buffer.from(JSON.stringify(out, null, 2) + '\n');
 }
 
-/** Имя копии при конфликте: «doc.md» → «doc.konflikt-22-11-2026-1830.md», не занятое ни у нас, ни на сервере. */
+/** Name of the conflict copy: «doc.md» → «doc.konflikt-22-11-2026-1830.md», not taken either here or on the server. */
 export function conflictName(rel, taken, now = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   const tag = `konflikt-${p(now.getDate())}-${p(now.getMonth() + 1)}-${now.getFullYear()}-${p(now.getHours())}${p(now.getMinutes())}`;
@@ -174,16 +176,16 @@ export function conflictName(rel, taken, now = new Date()) {
   }
 }
 
-// ---------- ПК: клиент синхронизации ----------
+// ---------- PC: sync client ----------
 /** deps: { projects(): [{id,title,root,sync}], setRemote(id, remote|null), log(msg), changed(id), self(): {version, build} } */
 export function createSyncClient(settings, deps) {
   const enabled = Boolean(settings.syncUrl && settings.syncToken);
   const dir = path.join(settings.data, 'sync');
   const running = new Map(); // id → Promise
-  const again = new Set();   // во время сверки пришли правки — после неё ещё круг
+  const again = new Set();   // edits arrived during a sync — one more round after it
   const timers = new Map();
   const live = {};           // id → { state: 'idle'|'running'|'error', error }
-  let server = null;         // версия mdhub на сервере: { version, build, at }
+  let server = null;         // mdhub version on the server: { version, build, at }
   let serverAt = 0;
 
   const stateFile = (id) => path.join(dir, `${id}.json`);
@@ -198,12 +200,14 @@ export function createSyncClient(settings, deps) {
       signal: AbortSignal.timeout(30000),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error(data.error || `Сервер ответил ${res.status}`), { status: res.status, data });
+    if (!res.ok) {
+      throw Object.assign(new Error(data.error || 'The server responded with {status}'), { status: res.status, data, params: data.error ? undefined : { status: res.status } });
+    }
     return data;
   }
   const qs = (o) => new URLSearchParams(o).toString();
 
-  /** Версия сервера — не чаще раза в минуту; старый сервер без /sync/v1/info — версия неизвестна. */
+  /** Server version — at most once a minute; an old server without /sync/v1/info — version unknown. */
   async function serverInfo(force = false) {
     if (!force && Date.now() - serverAt < 60000) return;
     serverAt = Date.now();
@@ -233,7 +237,7 @@ export function createSyncClient(settings, deps) {
       try {
         if (what === 'same') setBase(rel, l);
         else if (what === 'pull') {
-          if (currentHash(abs) !== l) { again.add(p.id); continue; } // файл правят прямо сейчас — в следующий круг
+          if (currentHash(abs) !== l) { again.add(p.id); continue; } // the file is being edited right now — next round
           const f = await call('GET', `/sync/v1/file?${qs({ project: remote, path: rel })}`);
           writeAtomic(abs, Buffer.from(f.data, 'base64'));
           setBase(rel, f.hash); done.pulled++;
@@ -258,7 +262,7 @@ export function createSyncClient(settings, deps) {
             await call('PUT', '/sync/v1/file', { project: remote, path: rel, base: f.hash, data: merged.toString('base64') });
             setBase(rel, h); done.pulled++;
           } else {
-            // серверная версия — рядом копией, на сервер уходит наша; копия уйдёт следующим шагом
+            // the server version goes next to it as a copy, ours goes to the server; the copy is sent in the next step
             const copy = conflictName(rel, (c) => c in L || c in R || fs.existsSync(path.join(p.root, ...c.split('/'))));
             writeAtomic(path.join(p.root, ...copy.split('/')), theirs);
             await call('PUT', '/sync/v1/file', { project: remote, path: rel, base: f.hash, data: mine.toString('base64') });
@@ -268,16 +272,16 @@ export function createSyncClient(settings, deps) {
           }
         }
       } catch (e) {
-        if (e.status === 409 || e.status === 404) { again.add(p.id); continue; } // на сервере успели поменять — следующий круг
+        if (e.status === 409 || e.status === 404) { again.add(p.id); continue; } // changed on the server in the meantime — next round
         throw e;
       }
     }
     st.cache = scanFiles(p.root, scan.cache).cache;
-    // последние общие версии манифестов — для слияния при следующем конфликте (они маленькие)
+    // last common versions of the manifests — for merging on the next conflict (they are small)
     st.manifests = {};
     for (const [rel, h] of Object.entries(B)) {
       if (path.basename(rel) !== MANIFEST) continue;
-      try { const buf = fs.readFileSync(syncPath(p.root, rel)); if (hashOf(buf) === h) st.manifests[rel] = buf.toString('utf8'); } catch { /* нет файла */ }
+      try { const buf = fs.readFileSync(syncPath(p.root, rel)); if (hashOf(buf) === h) st.manifests[rel] = buf.toString('utf8'); } catch { /* no file */ }
     }
     st.lastOk = new Date().toISOString();
     st.lastError = null;
@@ -298,10 +302,11 @@ export function createSyncClient(settings, deps) {
     const job = syncProject(p).then(
       (done) => { live[id] = { state: 'idle' }; return done; },
       (e) => {
-        live[id] = { state: 'error', error: e.message };
+        // the error is kept as an English template + params and translated per request in status()
+        live[id] = { state: 'error', error: e.message, params: e.params };
         const st = loadState(id);
-        if (st) { st.lastError = e.message; saveState(id, st); }
-        deps.log?.(`sync ${id}: ошибка — ${e.message}`);
+        if (st) { st.lastError = e.message; st.lastErrorParams = e.params ?? null; saveState(id, st); }
+        deps.log?.(`sync ${id}: ${trSrv('error — {error}', { error: trSrv(e.message, e.params) })}`);
         return null;
       },
     ).finally(() => {
@@ -311,7 +316,7 @@ export function createSyncClient(settings, deps) {
     running.set(id, job);
     return job;
   }
-  /** Сверка вскоре после правки (правки пачкой — одна сверка). */
+  /** Sync shortly after an edit (a batch of edits — one sync). */
   function soon(id, ms = 1000) {
     if (!enabled) return;
     clearTimeout(timers.get(id));
@@ -323,26 +328,31 @@ export function createSyncClient(settings, deps) {
     setTimeout(tick, 1000);
     setInterval(tick, settings.syncInterval * 1000).unref?.();
   }
-  function status() {
+  /** Sync state for the client; req — for the language of error texts. */
+  function status(req) {
     const projects = {};
     for (const p of deps.projects()) {
       if (!p.sync) continue;
       const st = loadState(p.id);
       projects[p.id] = {
         remote: p.sync, state: live[p.id]?.state ?? (st?.lastError ? 'error' : 'idle'),
-        error: live[p.id]?.error ?? st?.lastError ?? null, lastOk: st?.lastOk ?? null,
+        error: errorText(req, live[p.id] ?? null, st), lastOk: st?.lastOk ?? null,
         conflicts: st?.conflicts ?? [], skipped: st?.skipped ?? [],
       };
     }
     return { enabled, url: settings.syncUrl, interval: settings.syncInterval, projects, self: deps.self?.() ?? null, server };
   }
-  async function remotes() {
-    if (!enabled) throw new HubError(400, 'Синхронизация не настроена: задайте MDHUB_SYNC_URL и MDHUB_SYNC_TOKEN в .env.');
-    try { return await call('GET', '/sync/v1/projects'); } catch (e) { throw new HubError(502, `Сервер синхронизации: ${e.message}`); }
+  function errorText(req, l, st) {
+    if (l?.error) return tr(req, l.error, l.params);
+    return st?.lastError ? tr(req, st.lastError, st.lastErrorParams ?? undefined) : null;
+  }
+  async function remotes(req) {
+    if (!enabled) throw new HubError(400, 'Sync is not configured: set MDHUB_SYNC_URL and MDHUB_SYNC_TOKEN in .env.');
+    try { return await call('GET', '/sync/v1/projects'); } catch (e) { throw new HubError(502, 'Sync server: {error}', undefined, { error: tr(req, e.message, e.params) }); }
   }
   function link(id, remote) {
     deps.setRemote(id, remote || null);
-    try { fs.rmSync(stateFile(id), { force: true }); } catch { /* нет состояния */ }
+    try { fs.rmSync(stateFile(id), { force: true }); } catch { /* no state */ }
     delete live[id];
     if (remote) soon(id, 200);
   }
