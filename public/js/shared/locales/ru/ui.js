@@ -21,6 +21,8 @@ export default {
   'Numbered list': 'Нумерованный список',
   'Checklist': 'Список с флажками',
   'Quote': 'Цитата',
+  'Increase indent (Tab)': 'Увеличить отступ (Tab)',
+  'Decrease indent (Shift+Tab)': 'Уменьшить отступ (Shift+Tab)',
   'Link (Ctrl+K): a project file by title, or a web address. Caret on an existing link or the icon above it — edit it. Click a link — follow it': 'Ссылка (Ctrl+K): файл проекта — по названию, или адрес в интернете. Курсор на готовой ссылке или значок над ней — изменить её. Щелчок по ссылке — перейти',
   'Link': 'Ссылка',
   'Image from a file. Other ways: Ctrl+V — a copied image or screenshot; drag a file into the text': 'Картинка из файла. Ещё способы: Ctrl+V — скопированная картинка или снимок экрана; перетащить файл мышью в текст',

@@ -11,6 +11,57 @@ function lineRange(f) {
   return { start, end, lines: v.slice(start, end).split('\n') };
 }
 
+// ---------- list item indent (Tab / Shift+Tab, «Увеличить / Уменьшить отступ» buttons) ----------
+const LIST_LINE = /^( *)([-*+]|\d{1,9}[.)])( +|$)/;
+/** List item in a line: { ind — indent, content — where the item text starts } or null. */
+function listItem(text) {
+  const m = LIST_LINE.exec(text);
+  return m ? { ind: m[1].length, content: m[1].length + m[2].length + Math.max(1, m[3].length) } : null;
+}
+const leadSpaces = (text) => /^ */.exec(text)[0].length;
+/**
+ * How to shift list items on lines first…last (0-based; line(i) — text of line i, count — number of lines): more — nest
+ * into the item above, the indent goes exactly under the sibling's text (2 for «- », 3 for «1. »), as markdown requires;
+ * otherwise — back to the parent's level. Sub-items and continuations of the last item move along.
+ * Returns { first, end, delta } (delta 0 — nowhere to move: the first item of its level, or already at the top), or null —
+ * the first line is not a list item.
+ */
+export function listShift(line, count, first, last, more) {
+  const item = listItem(line(first));
+  if (!item) return null;
+  let target = more ? -1 : 0;
+  for (let n = first - 1; n >= 0 && n > first - 500; n--) {
+    const text = line(n);
+    if (!text.trim()) continue;
+    const it = listItem(text);
+    if (!it) { if (leadSpaces(text) <= item.ind) break; continue; } // continuation of an item's text — keep going up
+    if (more ? it.ind === item.ind : it.ind < item.ind) { target = more ? it.content : it.ind; break; }
+    if (it.ind < item.ind) break; // only the parent above: the first sub-item has nowhere to nest
+  }
+  if (target < 0 || target === item.ind) return { first, end: first, delta: 0 };
+  const base = leadSpaces(line(last));
+  let end = last;
+  while (end + 1 < count) { // sub-items and continuations of the last item — lines with a larger indent
+    const text = line(end + 1);
+    if (!text.trim() || leadSpaces(text) <= base) break;
+    end++;
+  }
+  return { first, end, delta: target - item.ind };
+}
+/** Line indices of the caret or selection: { first, last, lines }. */
+function selLines(f) {
+  const v = f.value, lines = v.split('\n');
+  const at = (p) => v.slice(0, p).split('\n').length - 1;
+  const s = f.selectionStart, e = f.selectionEnd;
+  return { lines, first: at(s), last: at(e > s && v[e - 1] === '\n' ? e - 1 : e) };
+}
+/** Where the item under the caret can move: { more, less } (both false — not a list item or nowhere to go). */
+export function indentInfo(f) {
+  const { lines, first, last } = selLines(f), line = (i) => lines[i];
+  const can = (more) => (listShift(line, lines.length, first, last, more)?.delta ?? 0) !== 0;
+  return { more: can(true), less: can(false) };
+}
+
 const MARK = /^(\s*)(?:[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> )?/;
 const LIST = { bullet: /^\s*[-*+] (?!\[[ xX]\] )/, ordered: /^\s*\d+[.)] /, task: /^\s*[-*+] \[[ xX]\] /, quote: /^\s*> / };
 export const commands = {
@@ -55,6 +106,28 @@ export const commands = {
     else commands.wrap(f, '`', '`', tr('code'));
   },
   hr(f) { commands.block(f, '---'); },
+  /** Shift the list item under the caret (more — nest, otherwise out). Not a list item — false, nothing changes. */
+  indent(f, more) {
+    const { lines, first, last } = selLines(f);
+    const plan = listShift((i) => lines[i], lines.length, first, last, more);
+    if (!plan) return false;
+    if (!plan.delta) return true;
+    const start = lines.slice(0, first).reduce((n, l) => n + l.length + 1, 0);
+    const block = lines.slice(first, plan.end + 1);
+    const shift = block.map((l) => (plan.delta > 0 ? plan.delta : -Math.min(-plan.delta, leadSpaces(l))));
+    const out = block.map((l, i) => (shift[i] > 0 ? ' '.repeat(shift[i]) + l : l.slice(-shift[i])));
+    // caret and selection stay on the same text: each position moves by the shift of its line
+    const map = (p) => {
+      let off = 0, outOff = 0;
+      for (let i = 0; i < block.length; i++) {
+        if (p - start <= off + block[i].length) return outOff + Math.max(0, p - start - off + shift[i]);
+        off += block[i].length + 1; outOff += out[i].length + 1;
+      }
+      return outOff - 1;
+    };
+    f.replace(start, start + block.join('\n').length, out.join('\n'), map(f.selectionStart), map(f.selectionEnd));
+    return true;
+  },
   /** Remove formatting x = { from, to, open, close } (positions in f.value): the text stays, selection on the same text. */
   unwrap(f, x) {
     const inner = f.value.slice(x.from + x.open, x.to - x.close);

@@ -296,6 +296,37 @@ test('formatting under the cursor: toolbar button highlighting and removing form
   assert.equal(unwrapActive(edit(line, 5), 'list', ['bullet']), false, 'lists are removed by their own command');
 });
 
+test('list indent: nest under the sibling text, back to the parent, sub-items move along, caret stays on the text', async () => {
+  const { commands, indentInfo } = await import('../public/js/mdcommands.js');
+  const run = (value, s, more, e = s) => {
+    const fld = { value, selectionStart: s, selectionEnd: e, out: null, replace(a, b, text, x, y) { this.out = [value.slice(0, a) + text + value.slice(b), a + x, a + (y ?? x)]; } };
+    const handled = commands.indent(fld, more);
+    return { handled, out: fld.out, info: indentInfo({ value, selectionStart: s, selectionEnd: e }) };
+  };
+  let r = run('- a\n- b\n- c', 5, true);
+  assert.deepEqual(r.out, ['- a\n  - b\n- c', 7, 7], 'nested under the text of «- a» (2 spaces), the caret moves with the text');
+  assert.deepEqual(r.info, { more: true, less: false });
+  r = run('1. a\n2. b', 7, true);
+  assert.equal(r.out[0], '1. a\n   2. b', 'a numbered item — 3 spaces, under the text of «1. a»');
+  r = run('- a\n  - b\n    - c\n- d', 9, false);
+  assert.deepEqual(r.out, ['- a\n- b\n  - c\n- d', 7, 7], 'out to the parent level, the sub-item goes along; the caret stays after «b»');
+  r = run('- a\n- b\n  - c\n- d', 4, true);
+  assert.equal(r.out[0], '- a\n  - b\n    - c\n- d', 'nesting moves sub-items too, the next sibling stays');
+  r = run('- a\n- b\n- c', 2, true);
+  assert.equal(r.handled, true); assert.equal(r.out, null, 'the first item has nowhere to nest — nothing changes');
+  assert.deepEqual(r.info, { more: false, less: false });
+  r = run('- a\n  - b', 8, true);
+  assert.equal(r.out, null, 'the first sub-item has nowhere to nest either');
+  assert.deepEqual(r.info, { more: false, less: true });
+  r = run('- a\n- [ ] b\n- c', 4, true, 15);
+  assert.equal(r.out[0], '- a\n  - [ ] b\n  - c', 'several selected items move together');
+  assert.deepEqual([r.out[1], r.out[2]], [6, 19]);
+  r = run('text\nmore', 2, true);
+  assert.equal(r.handled, false); assert.deepEqual(r.info, { more: false, less: false }, 'not a list — nothing');
+  r = run('- a\n  - b', 4, false, 4);
+  assert.deepEqual(r.out, ['- a\n- b', 4, 4], 'a caret inside the removed indent stays at the start of the line');
+});
+
 test('Windows window: project root and title for a file from Explorer', async () => {
   const { folderTitle, projectRootFor } = await import('../server/desktop.mjs');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mdhub-desk-'));

@@ -1,7 +1,7 @@
 // Fallback editor without external libraries: a plain text field. Used if CodeMirror is not installed.
 import { h } from './dom.js';
 import { spellAttr } from './settings.js';
-import { commands, clipboardImages, linkInfo, marksAt, unwrapActive } from './mdcommands.js';
+import { commands, clipboardImages, linkInfo, marksAt, unwrapActive, indentInfo } from './mdcommands.js';
 
 function field(el) {
   return {
@@ -87,7 +87,7 @@ export function createEditor(text, hooks) {
     linkInfo() { return linkInfo(f); },
     get caretInfo() {
       const v = area.value, before = v.slice(0, area.selectionStart), from = before.lastIndexOf('\n') + 1, end = v.indexOf('\n', from);
-      return { line: before.split('\n').length, col: before.length - from + 1, text: v.slice(from, end === -1 ? v.length : end), marks: marksAt(f) };
+      return { line: before.split('\n').length, col: before.length - from + 1, text: v.slice(from, end === -1 ? v.length : end), marks: marksAt(f), indent: indentInfo(f) };
     },
   };
 }

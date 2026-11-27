@@ -10,7 +10,7 @@ import { search, searchKeymap } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
 import { h, toast, showMenu } from './dom.js';
 import { t, tn } from './i18n.js';
-import { commands, clipboardImages, linkInfo, markOf, covers, listKinds } from './mdcommands.js';
+import { commands, clipboardImages, linkInfo, markOf, covers, listKinds, listShift } from './mdcommands.js';
 import { parseTable, cellAt } from './mdtable.js';
 import { spellAttr, prefs } from './settings.js';
 import { TableWidget, belowTable } from './editor-table.js';
@@ -406,48 +406,37 @@ const hiddenKeys = Prec.highest(keymap.of([
   { key: 'Enter', run: enterBeforeHeading },
 ]));
 // ---------- Tab in a list ----------
-const LIST_LINE = /^( *)([-*+]|\d{1,9}[.)])( +|$)/;
-/** List item on line n: { ind — indent, content — where the item text starts } or null. */
-function listLine(doc, n) {
-  const m = LIST_LINE.exec(doc.line(n).text);
-  return m ? { ind: m[1].length, content: m[1].length + m[2].length + Math.max(1, m[3].length) } : null;
+/** listShift (mdcommands.js) for the selection in the document: lines are 0-based there, 1-based in CodeMirror. */
+function shiftPlan(state, more) {
+  const doc = state.doc, sel = state.selection.main;
+  return listShift((i) => doc.line(i + 1).text, doc.lines, doc.lineAt(sel.from).number - 1, doc.lineAt(sel.to).number - 1, more);
 }
-const leadSpaces = (text) => /^ */.exec(text)[0].length;
 /**
- * Tab in a list item — nest it into the item above: the indent goes exactly under the sibling text (2 for «- », 3 for «1. »),
- * as markdown requires; Shift+Tab — back to the parent's level. Sub-items move together with the item.
- * Not a list — false, the regular Tab takes over.
+ * Tab in a list item (and the «Увеличить / Уменьшить отступ» buttons) — nest it into the item above or move it back to
+ * the parent's level (listShift). Not a list — false, the regular Tab takes over.
  */
 const listIndent = (more) => (view) => {
-  const state = view.state, doc = state.doc, sel = state.selection.main;
-  const first = doc.lineAt(sel.from).number, last = doc.lineAt(sel.to).number, item = listLine(doc, first);
-  if (!item) return false;
-  let target = more ? -1 : 0;
-  for (let n = first - 1; n >= 1 && n > first - 500; n--) {
-    const text = doc.line(n).text;
-    if (!text.trim()) continue;
-    const it = listLine(doc, n);
-    if (!it) { if (leadSpaces(text) <= item.ind) break; continue; } // continuation of an item's text — keep going up
-    if (more ? it.ind === item.ind : it.ind < item.ind) { target = more ? it.content : it.ind; break; }
-    if (it.ind < item.ind) break; // only the parent above: the first sub-item has nowhere to nest
-  }
-  if (target < 0 || target === item.ind) return true; // swallow Tab anyway — otherwise spaces would be inserted
-  const delta = target - item.ind, base = leadSpaces(doc.line(last).text);
-  let end = last;
-  while (end < doc.lines) { // sub-items and continuations of the last item — lines with a larger indent
-    const text = doc.line(end + 1).text;
-    if (!text.trim() || leadSpaces(text) <= base) break;
-    end++;
-  }
+  const plan = shiftPlan(view.state, more), doc = view.state.doc;
+  if (!plan) return false;
+  if (!plan.delta) return true; // swallow Tab anyway — otherwise spaces would be inserted
   const changes = [];
-  for (let n = first; n <= end; n++) {
+  for (let n = plan.first + 1; n <= plan.end + 1; n++) {
     const l = doc.line(n);
-    if (delta > 0) changes.push({ from: l.from, insert: ' '.repeat(delta) });
-    else changes.push({ from: l.from, to: l.from + Math.min(-delta, leadSpaces(l.text)) });
+    if (plan.delta > 0) changes.push({ from: l.from, insert: ' '.repeat(plan.delta) });
+    else changes.push({ from: l.from, to: l.from + Math.min(-plan.delta, /^ */.exec(l.text)[0].length) });
   }
-  view.dispatch({ changes, scrollIntoView: true, userEvent: delta > 0 ? 'input.indent' : 'delete.dedent' });
+  view.dispatch({ changes, scrollIntoView: true, userEvent: plan.delta > 0 ? 'input.indent' : 'delete.dedent' });
   return true;
 };
+/**
+ * Enter on an empty nested item (only the marker, caret at the end) — the item goes a level up, as Shift+Tab: on a phone
+ * there is no Shift+Tab. A top-level empty item — as before (CodeMirror ends the list).
+ */
+function enterOutdentEmpty(view) {
+  const sel = view.state.selection.main, line = view.state.doc.lineAt(sel.head);
+  if (!sel.empty || sel.head !== line.to || !/^ +(?:[-*+]|\d{1,9}[.)])(?: \[[ xX]\])? *$/.test(line.text)) return false;
+  return listIndent(false)(view);
+}
 
 /** Position after the hidden line-start marks if pos is before them. */
 function afterPrefix(state, pos) {
@@ -890,6 +879,7 @@ export function createEditor(text, hooks) {
           { key: 'Mod-b', run: run('wrap', '**') }, { key: 'Mod-i', run: run('wrap', '*') },
           { key: 'Mod-k', run: () => { hooks.linkFile(); return true; } },
         ])),
+        Prec.highest(keymap.of([{ key: 'Enter', run: enterOutdentEmpty }])), // ahead of the markdown Enter (also Prec.high)
         keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, { key: 'Tab', run: listIndent(true), shift: listIndent(false) }, indentWithTab]),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) hooks.change();
@@ -1024,6 +1014,7 @@ export function createEditor(text, hooks) {
     cmd(name, ...args) {
       const box = cellBox();
       if (box) { if (!box._cellCmd(name, args)) toast(t('A table cell allows bold, italic, strikethrough, code, links and images')); return; }
+      if (name === 'indent') { listIndent(args[0])(view); focusView(); return; } // the same as Tab / Shift+Tab
       if (unwrapActive(name, args)) return;
       commands[name](field, ...args);
       if (name === 'table' && hooks.hideMarks()) intoTable();
@@ -1040,7 +1031,9 @@ export function createEditor(text, hooks) {
       if (c) return { ...c, line: view.state.doc.lineAt(view.posAtDOM(cellBox())).number + (c.cell.r < 0 ? 0 : c.cell.r + 2) };
       const st = view.state, pos = st.selection.main.head, line = st.doc.lineAt(pos);
       const marks = new Set([...spansCM(st).map((x) => x.tag), ...listKinds(field)]);
-      return { line: line.number, col: pos - line.from + 1, text: line.text, marks };
+      // where the list item can move — the «Увеличить / Уменьшить отступ» buttons
+      const indent = { more: !!shiftPlan(st, true)?.delta, less: !!shiftPlan(st, false)?.delta };
+      return { line: line.number, col: pos - line.from + 1, text: line.text, marks, indent };
     },
   };
 }

@@ -14,6 +14,8 @@ const ICONS = {
   ordered: ['M10 6.5h10M10 12h10M10 17.5h10', 'M4 5l1.5-1v5', 'M3.8 14.3c.4-1 2.7-1 2.7.4 0 1-2.7 2.1-2.7 3.3h2.8'],
   task: ['M3.5 4.5h5v5h-5z', 'M4.8 7.1l1.1 1.1 1.8-2', 'M3.5 14.5h5v5h-5z', 'M12 7h8.5M12 17h8.5'],
   quote: ['M4.5 5v14', 'M9 7.5h11M9 12h11M9 16.5h7'],
+  indentMore: ['M4 5.5h16M11 10h9M11 14h9M4 18.5h16', 'M4 9l3 3-3 3'],
+  indentLess: ['M4 5.5h16M11 10h9M11 14h9M4 18.5h16', 'M7 9l-3 3 3 3'],
   hr: ['M3.5 12h17', 'M8 6.5h8M8 17.5h8'],
   spell: ['M3.5 16.5 7 7.5l3.5 9M4.8 13.3h4.4', 'M13 13.5l2.6 2.6L21 10'],
   marks: ['M3 6h18v12H3z', 'M6.5 15V9l2.5 3 2.5-3v6', 'M16.5 9v6M14.5 13l2 2 2-2'],
@@ -100,6 +102,8 @@ export function buildToolbar(el, run, special) {
   }, t('Spelling'), 'l2') : null;
   const showSpell = () => { if (!spell) return; const on = special.spell.shown(); spell.classList.toggle('cur', on); spell.setAttribute('aria-pressed', String(on)); };
 
+  const indentBtn = (more) => { const b = btn(more ? 'indentMore' : 'indentLess', more ? t('Increase indent (Tab)') : t('Decrease indent (Shift+Tab)'), () => run('indent', more)); b.disabled = true; return b; };
+  const indentLess = indentBtn(false), indentMore = indentBtn(true);
   const bar = h('div', { class: 'tbar', onmousedown: keep }, // a click past the buttons (or on disabled ones) does not take focus away from the text
     group('', block(styleBtn)),
     group('',
@@ -111,7 +115,8 @@ export function buildToolbar(el, run, special) {
       mark('bullet', block(btn('bullet', t('Bulleted list'), () => run('list', 'bullet')))),
       mark('ordered', block(btn('ordered', t('Numbered list'), () => run('list', 'ordered')))),
       mark('task', block(btn('task', t('Checklist'), () => run('list', 'task')))),
-      mark('quote', block(btn('quote', t('Quote'), () => run('list', 'quote'))))),
+      mark('quote', block(btn('quote', t('Quote'), () => run('list', 'quote')))),
+      indentLess, indentMore), // list item level — the same as Tab / Shift+Tab (a phone has no Tab)
     group('',
       mark('link', btn('link', t('Link (Ctrl+K): a project file by title, or a web address. Caret on an existing link or the icon above it — edit it. Click a link — follow it'), special.link, t('Link'))),
       btn('image', t('Image from a file. Other ways: Ctrl+V — a copied image or screenshot; drag a file into the text'), special.image, t('Image'))),
@@ -144,6 +149,8 @@ export function buildToolbar(el, run, special) {
     styleLabel.textContent = level ? `H${level}` : t('Text');
     for (const [key, b] of Object.entries(marked)) { const on = !!c.marks?.has(key); b.classList.toggle('cur', on); b.setAttribute('aria-pressed', String(on)); }
     for (const b of blockOnly) b.disabled = !!c.cell;
+    indentMore.disabled = !!c.cell || !c.indent?.more;
+    indentLess.disabled = !!c.cell || !c.indent?.less;
     if (c.cell) closeMenu();
     showSpell();
   };
