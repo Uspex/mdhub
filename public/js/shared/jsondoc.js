@@ -165,6 +165,18 @@ export function insertAt(text, c, literal, { key = null, at = Infinity } = {}) {
   return { from: p, to: p, insert: entry + sep };
 }
 
+/**
+ * Swap entry i of an object or array with its neighbour (dir −1 — up, +1 — down): one change over both entries, the
+ * separator between them stays as it was. null — there is no neighbour that way.
+ */
+export function moveEntry(text, c, i, dir) {
+  const list = entries(c), j = i + dir;
+  if (j < 0 || j >= list.length) return null;
+  const [a, b] = j < i ? [list[j], list[i]] : [list[i], list[j]];
+  const ta = text.slice(start(a), end(a)), tb = text.slice(start(b), end(b));
+  return { from: start(a), to: end(b), insert: tb + text.slice(end(a), start(b)) + ta };
+}
+
 /** The literal of the same kind, but empty: for a new array element or table row. */
 export function emptyLike(text, node) {
   switch (node?.type) {
@@ -189,8 +201,10 @@ export function freeKey(obj, base) {
  * otherwise a string.
  */
 export function literalOf(input, keep) {
-  if (keep === 'string') return JSON.stringify(input);
   const s = input.trim();
+  // an object or an array typed whole becomes one, whatever the old type was ({} and [] — empty ones)
+  if (/^[[{]/.test(s)) { try { const n = parseJson(s); if (n.type === 'object' || n.type === 'array') return s; } catch { /* not JSON — goes on as text */ } }
+  if (keep === 'string') return JSON.stringify(input);
   if (keep === 'number') {
     NUM.lastIndex = 0;
     const m = NUM.exec(s);

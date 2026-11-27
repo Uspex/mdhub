@@ -382,6 +382,18 @@ test('JSON: parsing with positions, errors with a place, edits change only their
   assert.equal(J.indentUnit('{\n\t"a": 1\n}'), '\t');
   assert.equal(J.isArrayOfObjects(J.parseJson('[{"a":1},{"b":2}]')), true);
   assert.equal(J.freeKey(root, 'name'), 'name_2');
+  // moving: two neighbours swap, the separator between them stays (multi-line entries included)
+  assert.equal(edit(src, J.moveEntry(src, root, 1, -1)), src.replace('"name": "Дрон",\n    "hp": 40,', '"hp": 40,\n    "name": "Дрон",'));
+  assert.equal(edit(src, J.moveEntry(src, J.nodeAt(root, ['tags']), 0, 1)), src.replace('["a", "b"]', '["b", "a"]'));
+  assert.equal(J.moveEntry(src, root, 0, -1), null, 'the first has nowhere to go up');
+  const ml = '[\n  {\n    "a": 1\n  },\n  2\n]';
+  assert.equal(edit(ml, J.moveEntry(ml, J.parseJson(ml), 1, -1)), '[\n  2,\n  {\n    "a": 1\n  }\n]');
+  // insert in the middle of an object, with a key
+  assert.equal(edit(src, J.insertAt(src, root, '1', { key: 'x', at: 1 })), src.replace('"hp": 40', '"x": 1,\n    "hp": 40'));
+  // a whole object or array typed into a value becomes one, whatever the old type; broken JSON stays text
+  assert.equal(J.literalOf('{"a": 1}', 'string'), '{"a": 1}');
+  assert.equal(J.literalOf(' [] ', null), '[]');
+  assert.equal(J.literalOf('{oops', 'string'), '"{oops"');
 });
 
 test('storage: .json files — in the tree, read and written, created with {}, the slug change keeps .json', () => {

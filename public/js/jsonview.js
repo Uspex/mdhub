@@ -5,7 +5,8 @@
 import { h, showMenu, toast } from './dom.js';
 import { icon } from './toolbar.js';
 import { t, tn } from './i18n.js';
-import { formDialog, confirmDialog } from './dialogs.js';
+import { confirmDialog } from './dialogs.js';
+import { fold } from './shared/search.js';
 import * as J from './shared/jsondoc.js';
 
 const PAGE = 200, ROWS = 300, AUTO_OPEN = 400;
@@ -34,7 +35,8 @@ export function createJsonTab(text, createText, hooks) {
     text: btn('code', t('Text: the file as is'), () => setView('text'), t('Text')),
   };
   const group = (cls, ...kids) => h('div', { class: `tgroup ${cls}` }, ...kids);
-  const treeActs = group('', btn('expand', t('Expand all'), () => { expandAll(); render(); }), btn('collapse', t('Collapse all'), () => { open.clear(); open.add(key([])); render(); }));
+  const treeActs = group('', btn('plus', t('Add: into the selected object or array, or after the selected value (Ctrl+Enter)'), () => addHere('auto'), t('Add')),
+    btn('search', t('Search the tree (Ctrl+F)'), () => openFind()), btn('expand', t('Expand all'), () => { expandAll(); render(); }), btn('collapse', t('Collapse all'), () => { open.clear(); open.add(key([])); render(); }));
   const tableActs = group('', btn('plus', t('Add a row at the end'), () => addRow(), t('Row')));
   const textActs = group('', btn('braces', t('Format: one value per line, the file\'s indent'), () => format(), t('Format')));
   const bar = h('div', { class: 'imgbar jv-bar' }, h('div', { class: 'tbar' }, group('', views.tree, views.table, views.text), treeActs, tableActs, textActs));
@@ -42,7 +44,13 @@ export function createJsonTab(text, createText, hooks) {
   const treeEl = h('div', { class: 'jv-pane jv-tree', tabindex: '0' });
   const tableEl = h('div', { class: 'jv-pane jv-table', tabindex: '-1' });
   const errEl = h('div', { class: 'jv-pane jv-error' });
-  const body = h('div', { class: 'jv-body' }, treeEl, tableEl, errEl, txt.el);
+  // search in the tree (Ctrl+F): keys and values, matches are opened and highlighted, ↑ ↓ / Enter — between them
+  const findInput = h('input', { class: 'jv-find-in', placeholder: t('Key or value'), spellcheck: 'false', autocomplete: 'off' });
+  const findCount = h('span', { class: 'jv-find-n' });
+  const fbtn = (text, tip, fn) => h('button', { class: 'jv-find-b', type: 'button', text, 'data-tip': tip, 'aria-label': tip, onmousedown: keep, onclick: fn });
+  const findBar = h('div', { class: 'jv-find', hidden: true }, icon('search'), findInput, findCount,
+    fbtn('↑', t('Previous match'), () => findStep(-1)), fbtn('↓', t('Next match'), () => findStep(1)), fbtn('×', t('Close the search (Esc)'), () => closeFind()));
+  const body = h('div', { class: 'jv-body' }, findBar, treeEl, tableEl, errEl, txt.el);
   const el = h('div', { class: 'ed jsontab' }, bar, body);
 
   // ---------- parsing and views ----------
@@ -118,15 +126,15 @@ export function createJsonTab(text, createText, hooks) {
       return h('span', { class: 'jv-val box' }, h('span', { class: 'jv-count', text: `${b[0]}${size(node)}${b[1]}` }), h('span', { class: 'jv-prev', text: preview(node) }));
     }
     const s = node.type === 'string' ? JSON.stringify(node.value).slice(0, 300) : String(node.value);
-    return h('span', { class: `jv-val ${node.type}`, text: s });
+    return h('span', { class: `jv-val ${node.type}` }, ...marked(s));
   }
   function rowEl(node, path, label, depth, parent) {
     const box = isBox(node), opened = box && open.has(key(path));
-    const r = h('div', { class: `jv-row${key(path) === key(sel) ? ' sel' : ''}`, 'data-path': key(path), style: `--d:${depth}` },
+    const r = h('div', { class: `jv-row${key(path) === key(sel) ? ' sel' : ''}${hit >= 0 && key(hits[hit]) === key(path) ? ' hit' : ''}`, 'data-path': key(path), style: `--d:${depth}` },
       h('span', { class: `jv-tg${box ? (opened ? ' open' : '') : ' none'}` }, box ? icon('chev') : null),
       label == null ? h('span', { class: 'jv-key root', text: t('root') })
         : typeof label === 'number' ? h('span', { class: 'jv-key idx', text: String(label) })
-          : h('span', { class: 'jv-key', text: label }),
+          : h('span', { class: 'jv-key' }, ...marked(label)),
       h('span', { class: 'jv-colon', text: ':' }),
       valueEl(node),
       h('button', { class: 'jv-more', type: 'button', 'aria-label': t('Actions'), text: '⋯' }));
@@ -135,6 +143,7 @@ export function createJsonTab(text, createText, hooks) {
   }
   function renderTree() {
     if (!root) return treeEl.replaceChildren();
+    if (!findBar.hidden) computeHits();
     const rows = [];
     const walk = (node, path, label, depth, parent) => {
       rows.push(rowEl(node, path, label, depth, parent));
@@ -146,6 +155,8 @@ export function createJsonTab(text, createText, hooks) {
         rows.push(h('div', { class: 'jv-row jv-page', style: `--d:${depth + 1}`, onclick: () => { more.set(key(path), limit + PAGE); render(); } },
           h('span', { class: 'jv-tg none' }), h('span', { text: t('Show {n} more (of {total})', { n: Math.min(PAGE, list.length - limit), total: list.length }) })));
       }
+      rows.push(h('div', { class: 'jv-row jv-add', style: `--d:${depth + 1}`, dataset: { add: key(path) } },
+        h('span', { class: 'jv-tg none' }), h('span', { class: 'jv-addlabel', text: node.type === 'object' ? t('+ field') : t('+ item') })));
     };
     walk(root, [], null, 0, null);
     treeEl.replaceChildren(...rows);
@@ -174,7 +185,8 @@ export function createJsonTab(text, createText, hooks) {
 
   treeEl.addEventListener('click', (e) => {
     const r = e.target.closest('.jv-row');
-    if (!r || r.classList.contains('jv-page') || e.target.closest('input')) return;
+    if (r?.classList.contains('jv-add')) return startAdd(JSON.parse(r.dataset.add));
+    if (!r || r.classList.contains('jv-page') || r.classList.contains('jv-draft') || e.target.closest('input')) return;
     const { _node: node, _path: path, _parent: parent } = r;
     select(path, false);
     if (e.target.closest('.jv-more')) { const b = e.target.getBoundingClientRect(); return rowMenu(path, node, parent, b.left, b.bottom); }
@@ -184,19 +196,22 @@ export function createJsonTab(text, createText, hooks) {
   });
   treeEl.addEventListener('contextmenu', (e) => {
     const r = e.target.closest('.jv-row');
-    if (!r || r.classList.contains('jv-page')) return;
+    if (!r || !r._path) return;
     e.preventDefault();
     select(r._path, false);
     rowMenu(r._path, r._node, r._parent, e.clientX, e.clientY);
   });
   treeEl.addEventListener('keydown', (e) => {
     if (e.target !== treeEl) return;
-    const rows = [...treeEl.querySelectorAll('.jv-row:not(.jv-page)')], i = rows.findIndex((r) => r.dataset.path === key(sel));
+    const rows = [...treeEl.querySelectorAll('.jv-row')].filter((r) => r._path), i = rows.findIndex((r) => r.dataset.path === key(sel));
     const cur = rows[i];
     const go = (r) => { if (r) { e.preventDefault(); select(r._path); } };
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) txt.redo(); else txt.undo(); return; }
     if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); txt.redo(); return; }
+    if (mod && (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'а')) { e.preventDefault(); openFind(); return; } // i18n-ok: keyboard layout key
+    if (mod && e.key === 'Enter') { e.preventDefault(); addHere(e.shiftKey ? 'child' : 'sibling'); return; }
+    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); moveBy(sel, e.key === 'ArrowUp' ? -1 : 1); return; }
     if (e.key === 'ArrowDown') go(rows[Math.min(rows.length - 1, i + 1)] ?? rows[0]);
     else if (e.key === 'ArrowUp') go(rows[Math.max(0, i - 1)] ?? rows[0]);
     else if (!cur) return;
@@ -266,27 +281,81 @@ export function createJsonTab(text, createText, hooks) {
     sel = count <= 1 ? parentPath : parent.type === 'array' ? [...parentPath, Math.min(i, count - 2)] : [...parentPath, parent.props[i + 1]?.key ?? parent.props[i - 1].key];
     apply(J.removeAt(parent, i));
   }
-  async function addField(path, node) {
-    const v = await formDialog({ title: t('New field'), okLabel: t('Add'), fields: [{ name: 'key', label: t('Key'), value: J.freeKey(node, 'key') }],
-      submit: (vals) => { if (!vals.key) throw new Error(t('Enter a key.')); if (node.props.some((p) => p.key === vals.key)) throw new Error(t('The key "{key}" already exists here', { key: vals.key })); return vals; } });
-    if (!v) return;
-    open.add(key(path));
-    sel = [...path, v.key];
-    apply(J.insertAt(txt.value, J.nodeAt(root, path), '""', { key: v.key }));
-    startEdit(sel);
+  const indexIn = (parent, k) => (parent.type === 'object' ? parent.props.findIndex((p) => p.key === k) : k);
+  /**
+   * Add a value to the object or array at parentPath at position at (to the end by default): a draft row right in the
+   * tree — the key (for an object), then the value; Enter — next / add, Esc — cancel. The type comes from what is typed
+   * (literalOf): 42, true, null, {} and [] — as such, the rest — a string. Nothing goes into the file until it is added.
+   */
+  function startAdd(parentPath, at = Infinity) {
+    editing?.cancel();
+    const parent = J.nodeAt(root, parentPath);
+    if (!isBox(parent)) return;
+    const n = size(parent), isObj = parent.type === 'object';
+    at = Math.min(at, n);
+    open.add(key(parentPath));
+    if (n >= (more.get(key(parentPath)) ?? PAGE)) more.set(key(parentPath), n + 1); // the place must be visible
+    renderTree();
+    const keyIn = isObj ? h('input', { class: 'jv-input jv-kin', placeholder: t('key'), spellcheck: 'false', autocomplete: 'off' }) : null;
+    const valIn = h('input', { class: 'jv-input', placeholder: t('value: text, 42, true, null, {} or []'), spellcheck: 'false', autocomplete: 'off' });
+    const draft = h('div', { class: 'jv-row jv-draft', style: `--d:${parentPath.length + 1}` },
+      h('span', { class: 'jv-tg none' }), keyIn ?? h('span', { class: 'jv-key idx', text: String(at) }), h('span', { class: 'jv-colon', text: ':' }), valIn);
+    const before = at < n ? rowOf([...parentPath, isObj ? parent.props[at].key : at]) : [...treeEl.children].find((r) => r.dataset.add === key(parentPath));
+    if (before) treeEl.insertBefore(draft, before); else treeEl.append(draft);
+    draft.scrollIntoView({ block: 'nearest' });
+    let done = false;
+    const cancel = () => { if (done) return; done = true; editing = null; draft.remove(); };
+    const commit = () => {
+      const k = isObj ? keyIn.value.trim() : null;
+      if (isObj && !k) { toast(t('Enter a key.'), true); keyIn.focus(); return; }
+      const now = J.nodeAt(root, parentPath);
+      if (isObj && now.props.some((p) => p.key === k)) { toast(t('The key "{key}" already exists here', { key: k }), true); keyIn.focus(); keyIn.select(); return; }
+      let lit;
+      try { lit = valIn.value.trim() === '' ? '""' : J.literalOf(valIn.value, null); } catch (e) { toast(t(e.message, e.params), true); valIn.focus(); return; }
+      done = true; editing = null;
+      if (!isObj) shiftIndex(parentPath, at, 1);
+      sel = [...parentPath, isObj ? k : at];
+      if (/^[[{]/.test(lit)) open.add(key(sel));
+      apply(J.insertAt(txt.value, now, lit, { key: k, at }));
+      treeEl.focus({ preventScroll: true });
+    };
+    const onKey = (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') { e.preventDefault(); cancel(); treeEl.focus({ preventScroll: true }); }
+      else if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey && e.target === keyIn)) { e.preventDefault(); if (e.target === keyIn) valIn.focus(); else commit(); }
+    };
+    // leaving the draft: with something typed — it is added, an empty one is dropped
+    const onBlur = () => setTimeout(() => {
+      if (done || draft.contains(document.activeElement)) return;
+      if ((keyIn?.value.trim() || '') || valIn.value.trim()) commit(); else cancel();
+    }, 0);
+    for (const input of [keyIn, valIn].filter(Boolean)) { input.addEventListener('keydown', onKey); input.addEventListener('blur', onBlur); }
+    editing = { cancel };
+    (keyIn ?? valIn).focus();
   }
-  function addItem(path, node) {
-    open.add(key(path));
-    sel = [...path, node.items.length];
-    apply(J.insertAt(txt.value, node, J.emptyLike(txt.value, node.items[node.items.length - 1])));
-    startEdit(sel);
+  /**
+   * «+ Добавить» (Add) and Ctrl+Enter: auto — into the selected object or array, or after the selected value; sibling —
+   * after the selected one (the root — inside it); child — into the selected object or array (a value — after it).
+   */
+  function addHere(mode) {
+    if (!root) return;
+    const path = J.nodeAt(root, sel) ? sel : [], node = J.nodeAt(root, path);
+    if (!path.length || (isBox(node) && mode !== 'sibling')) return startAdd(path);
+    const parentPath = path.slice(0, -1);
+    startAdd(parentPath, indexIn(J.nodeAt(root, parentPath), path[path.length - 1]) + 1);
   }
-  /** After an insert — edit the new value right away if it is a plain one. */
-  function startEdit(path) {
-    queueMicrotask(() => {
-      const r = rowOf(path), n = J.nodeAt(root, path);
-      if (r && n && !isBox(n) && n.type !== 'boolean') editValue(path, n, r.querySelector('.jv-val'));
-    });
+  /** «Выше» / «Ниже» (Up / Down), Alt+↑ / Alt+↓: swap with the neighbour inside the parent. */
+  function moveBy(path, dir) {
+    if (!root || !path.length) return;
+    const parentPath = path.slice(0, -1), parent = J.nodeAt(root, parentPath), i = indexIn(parent, path[path.length - 1]);
+    const ch = J.moveEntry(txt.value, parent, i, dir);
+    if (!ch) return;
+    if (parent.type === 'array') {
+      const n = parentPath.length, j = i + dir;
+      remapOpen((k) => { const p = JSON.parse(k); if (p.length > n && key(p.slice(0, n)) === key(parentPath)) { if (p[n] === i) p[n] = j; else if (p[n] === j) p[n] = i; } return key(p); });
+      sel = [...parentPath, j];
+    }
+    apply(ch);
   }
   function duplicate(path, parent) {
     const parentPath = path.slice(0, -1), last = path[path.length - 1], node = J.nodeAt(root, path);
@@ -308,8 +377,15 @@ export function createJsonTab(text, createText, hooks) {
   const TYPES = () => [['string', t('String')], ['number', t('Number')], ['boolean', t('true / false')], ['null', 'null'], ['object', t('Object { }')], ['array', t('Array [ ]')]];
   function rowMenu(path, node, parent, x, y) {
     const items = [];
-    if (node.type === 'object') items.push({ label: t('Add a field…'), run: () => addField(path, node) });
-    if (node.type === 'array') items.push({ label: t('Add an item'), run: () => addItem(path, node) });
+    if (node.type === 'object') items.push({ label: t('Add a field'), run: () => startAdd(path) });
+    if (node.type === 'array') items.push({ label: t('Add an item'), run: () => startAdd(path) });
+    if (parent) {
+      const i = indexIn(parent, path[path.length - 1]);
+      items.push({ label: t('Insert above'), run: () => startAdd(path.slice(0, -1), i) }, { label: t('Insert below'), run: () => startAdd(path.slice(0, -1), i + 1) });
+      if (i > 0) items.push({ label: t('Move up (Alt+↑)'), run: () => moveBy(path, -1) });
+      if (i < size(parent) - 1) items.push({ label: t('Move down (Alt+↓)'), run: () => moveBy(path, 1) });
+      items.push('-');
+    }
     if (J.isArrayOfObjects(node)) items.push({ label: t('Show as a table'), run: () => { tablePath = path; sortBy = null; rowsShown = ROWS; setView('table'); } });
     if (parent) items.push({ label: t('Duplicate'), run: () => duplicate(path, parent) });
     items.push({ label: t('Change the type…'), run: () => showMenu(x, y, TYPES().filter(([k]) => k !== node.type).map(([k, label]) => ({ label, run: () => changeType(path, node, k) }))) });
@@ -317,6 +393,59 @@ export function createJsonTab(text, createText, hooks) {
     if (parent) items.push('-', { label: t('Delete'), danger: true, run: () => remove(path) });
     showMenu(x, y, items);
   }
+
+  // ---------- search in the tree ----------
+  let q = '', hits = [], hit = -1;
+  /** The query in the key or value text: the text in pieces with <mark> on the matches (case and ё/е ignored). */
+  function marked(text) {
+    if (!q || findBar.hidden) return [text];
+    const f = fold(text), out = [];
+    let at = 0;
+    for (let i = f.indexOf(q); i >= 0; i = f.indexOf(q, i + q.length)) { out.push(text.slice(at, i), h('mark', { text: text.slice(i, i + q.length) })); at = i + q.length; }
+    out.push(text.slice(at));
+    return out;
+  }
+  /** All matches in the whole file (not only the open rows): paths in tree order. */
+  function computeHits() {
+    const cur = hits[hit];
+    hits = [];
+    if (q && root) {
+      const walk = (node, path) => {
+        if (hits.length >= 5000) return;
+        const last = path[path.length - 1];
+        if ((typeof last === 'string' && fold(last).includes(q)) || (!isBox(node) && fold(node.type === 'string' ? node.value : String(node.value)).includes(q))) hits.push(path);
+        if (node.type === 'object') node.props.forEach((p) => walk(p.value, [...path, p.key])); else if (node.type === 'array') node.items.forEach((x, i) => walk(x, [...path, i]));
+      };
+      walk(root, []);
+    }
+    const same = cur && hits.findIndex((p) => key(p) === key(cur));
+    hit = !hits.length ? -1 : same >= 0 ? same : Math.min(Math.max(hit, 0), hits.length - 1);
+    findCount.textContent = !q ? '' : hits.length ? `${hit + 1} / ${hits.length}` : t('No matches');
+  }
+  function showHit() {
+    const p = hits[hit];
+    if (!p) return renderTree();
+    for (let i = 0; i < p.length; i++) open.add(key(p.slice(0, i)));
+    sel = p;
+    renderTree();
+    rowOf(p)?.scrollIntoView({ block: 'center' });
+    hooks.status();
+  }
+  function findStep(d) { if (!hits.length) return; hit = (hit + d + hits.length) % hits.length; findCount.textContent = `${hit + 1} / ${hits.length}`; showHit(); }
+  function openFind() {
+    if (view !== 'tree') setView('tree');
+    findBar.hidden = false; body.classList.add('finding');
+    findInput.focus(); findInput.select();
+    if (q) { computeHits(); renderTree(); }
+  }
+  function closeFind() { findBar.hidden = true; body.classList.remove('finding'); q = ''; hits = []; hit = -1; renderTree(); treeEl.focus({ preventScroll: true }); }
+  // a new query starts from the first match
+  findInput.addEventListener('input', () => { q = fold(findInput.value.trim()); hits = []; hit = 0; computeHits(); showHit(); });
+  findInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
+    else if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); findStep(-1); }
+  });
 
   // ---------- table ----------
   function renderTable() {
