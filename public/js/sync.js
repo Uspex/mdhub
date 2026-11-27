@@ -6,6 +6,7 @@ import { api } from './api.js';
 import { openOverlay } from './dialogs.js';
 import { compareBuilds } from './shared/version.js';
 import { t, lang } from './i18n.js';
+import { conflictDialog, previewNodes, fileRow } from './conflicts.js';
 
 const POLL_MS = 5000;
 const hub = () => window.__mdhub;
@@ -53,38 +54,124 @@ async function refresh() {
     if (config.sync) status = await api.syncStatus();
   } catch { /* the server is restarting — try next time */ }
   render();
+  renderSigns();
   askDeletions();
+  askConflicts();
 }
 
-// ---------- files deleted on the server: the PC copies are deleted only after the owner confirms ----------
-const asked = new Map(); // project → paths already asked about (the dialog is not repeated; the badge and menu stay)
-let asking = false;
+// ---------- decisions: files deleted on the server and conflicts ----------
+// The window pops up by itself once for each new file. Closed without a decision — the header chips, the tree marks and
+// the bar above an open file stay until the decision.
+const asked = { del: new Map(), cf: new Map() }; // project → keys the owner has already seen (closed the window)
+let dlg = null; // the open decision window; replaced by another window — it pops up again later
+const projectId = () => hub()?.state.project;
+const basename = (p) => p.split('/').pop();
+function shouldAsk(kind, keys, force) {
+  if (!keys.length) return false;
+  if (force) return true;
+  if (dlg?.isConnected || !$('#overlay').hidden) return false;
+  const seen = asked[kind].get(projectId()) ?? new Set();
+  return keys.some((k) => !seen.has(k));
+}
+const markSeen = (kind, id, keys) => asked[kind].set(id, new Set([...(asked[kind].get(id) ?? []), ...keys]));
+
+/** Files deleted on the server: the PC copies are deleted only after the owner confirms. */
 function askDeletions(force = false) {
-  const id = hub()?.state.project, p = current();
-  if (!p?.pending?.length || asking || !$('#overlay').hidden && !force) return;
-  const paths = p.pending.map((x) => x.path);
-  const seen = asked.get(id) ?? new Set();
-  if (!force && paths.every((x) => seen.has(x))) return;
-  asked.set(id, new Set(paths));
-  asking = true;
+  const id = projectId(), list = current()?.pending ?? [];
+  const keys = list.map((x) => x.path);
+  if (!shouldAsk('del', keys, force)) return;
   const resolve = async (action) => {
-    try { status = await api.syncDeletions(id, action, paths); render(); } catch (e) { toast(e.message, true); }
+    try { status = await api.syncDeletions(id, action, keys); render(); renderSigns(); } catch (e) { toast(e.message, true); }
     if (action === 'delete') hub().poll?.();
   };
-  const more = paths.length > 12 ? [h('li', { class: 'more', text: t('… and {n} more', { n: paths.length - 12 }) })] : [];
   const btn = (cls, label, run) => h('button', { class: `tb ${cls}`, text: label, onclick: () => { close(true); run?.(); } });
   const del = btn('danger', t('Delete on the PC'), () => resolve('delete'));
-  const dialog = h('div', { class: 'dialog' },
+  // each file — its title from .kb.json (remembered by the sync) and the path; a click shows the file below the list
+  const view = h('div', { class: 'del-view', hidden: true });
+  let shown = null;
+  const rows = list.map((x) => { const r = fileRow(x.title || basename(x.path), x.path, () => show(x.path, r)); return r; });
+  async function show(rel, row) {
+    for (const r of rows) r.classList.toggle('on', r === row);
+    shown = rel;
+    view.hidden = false;
+    view.replaceChildren(h('div', { class: 'del-note', text: t('Loading…') }));
+    let f;
+    try { f = await api.syncPreview(id, rel); } catch (e) { if (shown === rel) view.replaceChildren(h('div', { class: 'err', text: e.message })); return; }
+    if (shown === rel) view.replaceChildren(...previewNodes(f, id, rel));
+  }
+  const dialog = h('div', { class: 'dialog del-dialog' },
     h('h2', { text: t('Files were deleted on the server') }),
     h('div', { class: 'body' },
       h('div', { class: 'text', text: t('Delete them on the PC too? They go to the .mdhub_trash bin. If you keep them, they are sent back to the server.') }),
-      h('ul', { class: 'del-list' }, paths.slice(0, 12).map((x) => h('li', { text: x })), more)),
+      h('ul', { class: 'del-list' }, rows),
+      view),
     h('div', { class: 'btns' },
       btn('', t('Later')),
       btn('', t('Keep and restore on the server'), () => resolve('keep')),
       del));
-  const close = openOverlay(dialog, () => { asking = false; });
+  dlg = dialog;
+  const close = openOverlay(dialog, () => markSeen('del', id, keys));
+  if (rows.length === 1) show(list[0].path, rows[0]);
   del.focus();
+}
+
+/** Conflicts: the window with the differences (conflicts.js); focus — the file to show first, merge — open its manual merge. */
+function askConflicts(force = false, focus = null, merge = false) {
+  const id = projectId(), list = current()?.conflicts ?? [];
+  const keys = list.map((c) => `${c.path}|${c.at}`);
+  if (!shouldAsk('cf', keys, force)) return;
+  dlg = conflictDialog({ id, conflicts: list, titleOf: conflictTitle, whenOf, resolve: resolveConflict, focus, merge, reopen: (f) => askConflicts(true, f), onClose: () => markSeen('cf', id, keys) });
+}
+const conflictTitle = (c) => c.title || hub()?.tree.node(c.path)?.title || basename(c.path);
+async function resolveConflict(c, action, content) {
+  const id = projectId(), x = hub().tab(c.path);
+  if (x?.dirty) { try { await hub().save(x); } catch { /* the editor shows its own save error */ } } // unsaved edits go into the decision
+  try { status = await api.syncConflict(id, c.path, action, content); } catch (e) { toast(e.message, true); return false; }
+  render(); renderSigns(); hub().poll?.();
+  return true;
+}
+
+// ---------- signs that stay until the decision ----------
+const chips = h('span', { class: 'sync-chips' });
+badge.before(chips);
+const bar = h('div', { class: 'sync-notice', hidden: true });
+$('#notice').after(bar);
+let signsKey = '';
+function renderSigns() {
+  const p = config?.sync ? current() : null;
+  const cf = p?.conflicts ?? [], del = p?.pending ?? [], active = hub()?.state.active ?? null;
+  if (!hub()?.tree) return;
+  const key = JSON.stringify([projectId(), active, cf.map((c) => [c.path, c.copy, c.at, conflictTitle(c)]), del.map((x) => x.path)]);
+  if (key === signsKey) return;
+  signsKey = key;
+  // header: what is waiting for a decision — always visible, a click opens the window
+  const chip = (label, n, run) => h('button', { class: 'tb sync-chip', type: 'button', 'aria-label': `${label}: ${n}`, onclick: run }, h('span', { class: 'l', text: label }), h('span', { class: 'n', text: n }));
+  chips.replaceChildren(
+    cf.length ? chip(t('Conflicts'), cf.length, () => askConflicts(true)) : '',
+    del.length ? chip(t('Server deletions'), del.length, () => askDeletions(true)) : '');
+  // tree: a mark at the file; the server copy goes right under its file
+  const marks = new Map();
+  for (const c of cf) {
+    const run = () => askConflicts(true, c.path);
+    marks.set(c.path, { kind: 'conflict', tip: t('Conflict with the server'), run });
+    marks.set(c.copy, { kind: 'copy', of: c.path, tip: t('Server version of «{title}»', { title: conflictTitle(c) }), run });
+  }
+  for (const x of del) marks.set(x.path, { kind: 'gone', tip: t('Deleted on the server'), run: () => askDeletions(true) });
+  hub().tree.setMarks?.(marks);
+  // the bar above an open file in a conflict or deleted on the server
+  const c = cf.find((x) => x.path === active || x.copy === active), gone = del.find((x) => x.path === active);
+  if (c) {
+    const act = (label, action) => h('button', { class: 'tb', text: label, onclick: () => resolveConflict(c, action) });
+    bar.replaceChildren(
+      h('span', { class: 'msg', text: active === c.path ? t('Conflict: the server has another version') : t('Server version of «{title}»', { title: conflictTitle(c) }) }),
+      h('button', { class: 'tb accent', text: t('Compare'), onclick: () => askConflicts(true, c.path) }),
+      act(t('Take PC'), 'mine'), act(t('Take server'), 'theirs'), act(t('Keep both'), 'both'),
+      h('button', { class: 'tb', text: t('Merge by hand'), onclick: () => askConflicts(true, c.path, true) }));
+  } else if (gone) {
+    bar.replaceChildren(h('span', { class: 'msg', text: t('The file was deleted on the server') }),
+      h('button', { class: 'tb accent', text: t('Decide…'), onclick: () => askDeletions(true) }));
+  }
+  bar.hidden = !c && !gone;
 }
 
 async function linkMenu(x, y) {
@@ -114,9 +201,7 @@ badge.onclick = async () => {
       if (p.skipped.length) items.push({ label: t('Not synced (larger than 15 MB): {n}', { n: p.skipped.length }), run: () => toast(p.skipped.join(', ')) });
       items.push('-');
       items.push({ label: t('Sync now'), run: async () => { setBadge('run', t('Syncing…')); try { status = await api.syncNow(id); } catch (e) { toast(e.message, true); } render(); hub().poll?.(); } });
-      for (const c of p.conflicts) {
-        items.push({ label: t('Conflict: {path} — the server version is in {copy}', { path: c.path, copy: c.copy.split('/').pop() }), run: () => { hub().tree.reveal?.(c.copy); hub().openFile(c.copy); } });
-      }
+      if (p.conflicts.length) items.push({ label: t('Conflicts: {n} — decide…', { n: p.conflicts.length }), warn: true, run: () => askConflicts(true) });
       if (p.conflicts.length) items.push({ label: t('Remove the conflicts from the list'), run: async () => { status = await api.syncDismiss(id); render(); } });
       if (p.pending?.length) items.push({ label: t('Deleted on the server: {n} — decide…', { n: p.pending.length }), warn: true, run: () => askDeletions(true) });
       items.push('-');
@@ -180,5 +265,5 @@ refresh();
 setInterval(refresh, POLL_MS);
 // the project changed — update the icon for it right away
 let shown;
-setInterval(() => { const id = hub()?.state.project; if (id !== shown) { shown = id; render(); } }, 300);
+setInterval(() => { const id = hub()?.state.project; if (id !== shown) { shown = id; render(); } renderSigns(); }, 300);
 addEventListener('focus', refresh);

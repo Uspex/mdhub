@@ -1,7 +1,7 @@
 // Paths inside a project: always relative, «/» separator, the root is an empty string.
 export const dirname = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 export const basename = (p) => p.slice(p.lastIndexOf('/') + 1);
-export const stem = (name) => name.replace(/\.(md|json)$/i, ''); // documents: .md and .json (task 29)
+export const stem = (name) => name.replace(/\.(md|json|canvas)$/i, ''); // documents: .md, .json (task 29), .canvas (task 34)
 export const join = (...parts) => normalize(parts.filter((x) => x !== '' && x != null).join('/'));
 
 /** Removes «.», collapses «..»; leading «..» are kept (a path out of the root). */

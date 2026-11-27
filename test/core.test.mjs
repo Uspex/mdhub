@@ -408,7 +408,7 @@ test('storage: .json files — in the tree, read and written, created with {}, t
     const doc = store.readDoc(root, made.path);
     assert.equal(store.writeDoc(root, made.path, '{\n  "a": 1\n}\n', doc.hash).changed, true);
     assert.equal(store.move(root, made.path, '', { slug: 'enemies' }).path, 'enemies.json');
-    assert.throws(() => store.readDoc(root, 'x.txt'), /Only \.md and \.json/);
+    assert.throws(() => store.readDoc(root, 'x.txt'), /Only \.md, \.json and \.canvas/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -452,4 +452,74 @@ test('Windows window: project root and title for a file from Explorer', async ()
   assert.equal(folderTitle(path.join(base, 'Other', 'notes')), 'Other', '"notes", "docs": named after the parent folder');
   assert.equal(folderTitle(path.join(base, 'Game')), 'Game');
   fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('canvas: JSON Canvas read and written line by line, unknown fields kept, ids, geometry, copies, .canvas in storage', async () => {
+  const C = await import('../public/js/shared/canvasdoc.js');
+  const { toggleTask } = await import('../public/js/mdcommands.js');
+  assert.deepEqual(C.parseCanvas(''), { nodes: [], edges: [], rest: {} });
+  assert.throws(() => C.parseCanvas('[1]'), C.CanvasError);
+  assert.throws(() => C.parseCanvas('{"nodes": {}}'), C.CanvasError);
+  assert.throws(() => C.parseCanvas('{"nodes": ['), SyntaxError);
+  const src = '{"nodes":[{"id":"a","type":"text","text":"Hi","x":0,"y":0,"width":200,"height":80,"custom":{"k":1}},' +
+    '{"id":"b","type":"file","file":"docs/x.md","x":400,"y":0,"width":200,"height":80,"color":"4"}],' +
+    '"edges":[{"id":"e","fromNode":"a","toNode":"b","label":"go","extra":true}],"meta":{"v":2}}';
+  const doc = C.parseCanvas(src);
+  const out = C.serializeCanvas(doc);
+  assert.equal(out, '{\n\t"nodes":[\n' +
+    '\t\t{"id":"a","type":"text","text":"Hi","x":0,"y":0,"width":200,"height":80,"custom":{"k":1}},\n' +
+    '\t\t{"id":"b","type":"file","file":"docs/x.md","x":400,"y":0,"width":200,"height":80,"color":"4"}\n' +
+    '\t],\n\t"edges":[\n\t\t{"id":"e","fromNode":"a","toNode":"b","label":"go","extra":true}\n\t],\n\t"meta":{"v":2}\n}\n');
+  assert.deepEqual(JSON.parse(out), JSON.parse(src), 'nothing lost');
+  assert.equal(C.serializeCanvas(C.parseCanvas(out)), out, 'stable');
+  assert.equal(C.serializeCanvas({ nodes: [], edges: [] }), '{\n\t"nodes":[],\n\t"edges":[]\n}\n');
+  assert.match(C.newId(doc), /^[0-9a-f]{16}$/);
+  assert.deepEqual(C.rect({ x: '5', y: null, width: 'x' }), { x: 5, y: 0, w: 250, h: 60 });
+  assert.deepEqual(C.bounds(doc.nodes), { x: 0, y: 0, w: 600, h: 80 });
+  assert.equal(C.sideToward(doc.nodes[0], { x: 500, y: 40 }), 'right');
+  assert.equal(C.sideToward(doc.nodes[0], { x: 100, y: -300 }), 'top');
+  const g = C.edgeCurve(doc.nodes[0], undefined, doc.nodes[1], undefined);
+  assert.deepEqual([g.fromSide, g.toSide, g.a, g.b], ['right', 'left', { x: 200, y: 40 }, { x: 400, y: 40 }]);
+  assert.deepEqual(C.edgeCurve(doc.nodes[0], 'bottom', { x: 50, y: 300, free: true }).a, { x: 100, y: 80 });
+  assert.equal(C.colorOf('4'), C.PRESETS[4]);
+  assert.equal(C.colorOf('#abc'), '#abc');
+  assert.equal(C.colorOf('blue'), null);
+  const copy = C.cloneInto(doc, doc.nodes, doc.edges, 10, 20);
+  assert.equal(copy.nodes.length, 2); assert.equal(copy.edges.length, 1);
+  assert.notEqual(copy.nodes[0].id, 'a');
+  assert.deepEqual([copy.nodes[0].x, copy.nodes[0].y, copy.nodes[0].custom], [10, 20, { k: 1 }]);
+  assert.deepEqual([copy.edges[0].fromNode, copy.edges[0].toNode], [copy.nodes[0].id, copy.nodes[1].id]);
+  assert.equal(doc.nodes[0].x, 0, 'the original is untouched');
+  assert.equal(C.cloneInto(doc, [doc.nodes[0]], doc.edges, 0, 0).edges.length, 0, 'an edge to a node outside the copy is not copied');
+  assert.equal(toggleTask('a\n- [ ] one\n  1. [x] two', 1), 'a\n- [x] one\n  1. [x] two');
+  assert.equal(toggleTask('a\n- [ ] one\n  1. [x] two', 2), 'a\n- [ ] one\n  1. [ ] two');
+  assert.equal(toggleTask('- plain', 0), '- plain');
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mdhub-canvas-'));
+  try {
+    const made = store.create(root, '', { title: 'Карта мира', kind: 'file', format: 'canvas' }); // i18n-ok — Cyrillic test data
+    assert.equal(made.path, 'karta_mira.canvas');
+    assert.equal(fs.readFileSync(path.join(root, made.path), 'utf8'), C.serializeCanvas({ nodes: [], edges: [] }), 'an empty canvas — the layout the tab writes');
+    const node = store.tree(root).tree.children.find((c) => c.name === 'karta_mira.canvas');
+    assert.equal(node.type, 'file'); assert.equal(node.title, 'Карта мира'); // i18n-ok — test data
+    const d = store.readDoc(root, made.path);
+    assert.equal(store.writeDoc(root, made.path, out, d.hash).changed, true);
+    assert.equal(store.move(root, made.path, '', { slug: 'world' }).path, 'world.canvas');
+    // file cards follow moves and slug changes; other nodes and canvases without such cards are not rewritten
+    fs.mkdirSync(path.join(root, 'docs'));
+    fs.writeFileSync(path.join(root, 'docs', 'loop.md'), '# Loop\n');
+    fs.writeFileSync(path.join(root, 'docs', 'world.canvas'), '{"nodes":[{"id":"f","type":"file","file":"docs/loop.md","x":0,"y":0,"width":10,"height":10},{"id":"t","type":"text","text":"docs/loop.md","x":0,"y":0,"width":10,"height":10}],"edges":[]}');
+    const other = '{"nodes":[],"edges":[]}';
+    fs.writeFileSync(path.join(root, 'other.canvas'), other);
+    const mv = store.move(root, 'docs/loop.md', '', { slug: 'cycle' });
+    assert.equal(mv.path, 'cycle.md');
+    const after = JSON.parse(fs.readFileSync(path.join(root, 'docs', 'world.canvas'), 'utf8'));
+    assert.deepEqual([after.nodes[0].file, after.nodes[1].text], ['cycle.md', 'docs/loop.md']);
+    assert.equal(fs.readFileSync(path.join(root, 'other.canvas'), 'utf8'), other, 'a canvas without the file is not touched');
+    store.move(root, 'docs', '', { slug: 'notes' }); // the canvas itself moves with its folder
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'notes', 'world.canvas'), 'utf8')).nodes[0].file, 'cycle.md');
+    assert.equal(C.rewriteFilePaths('{"nodes":[{"id":"a","type":"file","file":"a/b.md"}],"edges":[]}', 'a', 'z'), '{\n\t"nodes":[\n\t\t{"id":"a","type":"file","file":"z/b.md"}\n\t],\n\t"edges":[]\n}\n');
+    assert.equal(C.rewriteFilePaths('{"nodes":[{"id":"a","type":"file","file":"ab/b.md"}],"edges":[]}', 'a', 'z'), null, 'only whole path parts');
+    assert.equal(C.rewriteFilePaths('not json', 'a', 'z'), null);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

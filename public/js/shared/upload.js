@@ -3,7 +3,7 @@
 
 export const UPLOAD_MAX = 15 * 1024 * 1024;
 /** Extensions that can be transferred: documents and data MDhub opens, images, and plain reference files. */
-export const UPLOAD_EXT = ['md', 'json', 'txt', 'csv', 'yaml', 'yml', 'pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'];
+export const UPLOAD_EXT = ['md', 'json', 'canvas', 'txt', 'csv', 'yaml', 'yml', 'pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'];
 // the same characters store.mjs refuses in a path segment
 const BAD = /[\\/:*?"<>|\x00-\x1f]/;
 

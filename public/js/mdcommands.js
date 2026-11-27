@@ -217,3 +217,11 @@ export function clipboardImages(data) {
   return [...data.files].filter((f) => f.type.startsWith('image/'));
 }
 
+/** Toggle the task checkbox on a line: «[ ]» ⇄ «[x]». */
+export function toggleTask(text, line) {
+  const arr = text.split('\n');
+  const m = /^(\s*(?:[-*+]|\d{1,9}[.)])\s+\[)([ xX])\]/.exec(arr[line] ?? '');
+  if (!m) return text;
+  arr[line] = `${m[1]}${m[2] === ' ' ? 'x' : ' '}${arr[line].slice(m[0].length - 1)}`;
+  return arr.join('\n');
+}

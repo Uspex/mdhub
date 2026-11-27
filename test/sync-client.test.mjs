@@ -58,6 +58,25 @@ test('sync client: a save made while the server version is downloading is not ov
   } finally { await s.done(); }
 });
 
+test('sync client: a file deleted on the server keeps its title from .kb.json and can be previewed', async () => {
+  const s = await setup();
+  try {
+    s.put(s.pc, 'd/a.md', '# A\n'); s.put(s.pc, 'd/b.md', 'b\n');
+    s.put(s.pc, 'd/.kb.json', JSON.stringify({ title: 'Папка', order: ['a.md', 'b.md'], titles: { 'a.md': 'Файл А', 'b.md': 'Файл Б' } }));
+    await s.sync();
+    // deleted on the server together with its title: the manifest pulled to the PC no longer has it
+    fs.rmSync(path.join(s.srv, 'd/a.md'));
+    s.put(s.srv, 'd/.kb.json', JSON.stringify({ title: 'Папка', order: ['b.md'], titles: { 'b.md': 'Файл Б' } }));
+    const st = await s.sync();
+    assert.ok(!s.read(s.pc, 'd/.kb.json').includes('Файл А'));
+    assert.deepEqual(st.pending.map((x) => [x.path, x.title]), [['d/a.md', 'Файл А']]);
+    const f = s.client.preview('p', 'd/a.md');
+    assert.equal(f.kind, 'md');
+    assert.equal(f.content, '# A\n');
+    assert.throws(() => s.client.preview('p', 'd/b.md'), /not found/); // only files waiting for the decision
+  } finally { await s.done(); }
+});
+
 test('sync client: a deletion on the server waits for confirmation; delete — to the bin, keep — back to the server', async () => {
   const s = await setup();
   try {
@@ -126,3 +145,59 @@ test('sync client: an emptied server project changes nothing on the PC', async (
     assert.equal(s.read(s.pc, 'b.md'), 'b\n');
   } finally { await s.done(); }
 });
+
+test('sync client: a conflict keeps its title; mine — the copy to the bin, theirs — the copy takes the name, both — both stay', async () => {
+  const s = await setup();
+  const conflictOn = async (name) => {
+    s.put(s.pc, name, 'base\n');
+    await s.sync();
+    s.put(s.pc, name, 'pc\n'); s.put(s.srv, name, 'server\n');
+    const st = await s.sync();
+    return st.conflicts.find((c) => c.path === name);
+  };
+  try {
+    s.put(s.pc, '.kb.json', JSON.stringify({ titles: { 'a.md': 'Файл А' } }));
+    const a = await conflictOn('a.md');
+    assert.equal(a.title, 'Файл А');
+    assert.equal(s.client.preview('p', a.copy).content, 'server\n'); // both versions can be previewed
+    assert.equal(s.client.preview('p', 'a.md').content, 'pc\n');
+    await s.client.resolveConflict('p', 'a.md', 'mine');
+    assert.equal(s.read(s.pc, 'a.md'), 'pc\n');
+    assert.equal(s.read(s.pc, a.copy), null);
+    await s.sync();
+    assert.equal(s.read(s.srv, a.copy), null); // the copy is gone on the server too
+    assert.equal(s.read(s.srv, 'a.md'), 'pc\n');
+
+    const b = await conflictOn('b.md');
+    await s.client.resolveConflict('p', 'b.md', 'theirs');
+    assert.equal(s.read(s.pc, 'b.md'), 'server\n');
+    assert.equal(s.read(s.pc, b.copy), null);
+    const bin = path.join(s.pc, '.mdhub_trash');
+    const binned = fs.readdirSync(bin).map((d) => path.join(bin, d, 'b.md')).filter((f) => fs.existsSync(f));
+    assert.deepEqual(binned.map((f) => fs.readFileSync(f, 'utf8')), ['pc\n']); // the PC version is in the bin
+    let st = await s.sync();
+    assert.equal(s.read(s.srv, 'b.md'), 'server\n');
+    assert.equal(s.read(s.srv, b.copy), null);
+
+    const c = await conflictOn('c.md');
+    await s.client.resolveConflict('p', 'c.md', 'both');
+    st = await s.sync();
+    assert.equal(st.conflicts.length, 0);
+    assert.equal(s.read(s.pc, c.copy), 'server\n');
+    assert.equal(s.read(s.srv, c.copy), 'server\n');
+    await assert.rejects(s.client.resolveConflict('p', 'c.md', 'mine'), /not found/);
+
+    // merged by hand: the text is written under the name with the PC line breaks, both versions go to the bin
+    s.put(s.pc, 'd.md', 'base\r\n');
+    await s.sync();
+    s.put(s.pc, 'd.md', 'pc\r\n'); s.put(s.srv, 'd.md', 'server\n');
+    const d = (await s.sync()).conflicts.find((x) => x.path === 'd.md');
+    await s.client.resolveConflict('p', 'd.md', 'merge', 'pc\nserver\n');
+    assert.equal(s.read(s.pc, 'd.md'), 'pc\r\nserver\r\n');
+    assert.equal(s.read(s.pc, d.copy), null);
+    await s.sync();
+    assert.equal(s.read(s.srv, 'd.md'), 'pc\r\nserver\r\n');
+    assert.equal(s.read(s.srv, d.copy), null);
+  } finally { await s.done(); }
+});
+

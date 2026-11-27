@@ -8,6 +8,7 @@ import { dirname, basename, stem, isInside } from '../public/js/shared/paths.js'
 import { rewriteLinks } from '../public/js/shared/links.js';
 import { searchDocs } from '../public/js/shared/search.js';
 import { uploadProblem } from '../public/js/shared/upload.js';
+import { rewriteFilePaths } from '../public/js/shared/canvasdoc.js';
 
 export const MANIFEST = '.kb.json';
 export const TRASH = '.mdhub_trash';
@@ -33,9 +34,11 @@ export function resolveIn(root, rel) {
   return abs;
 }
 const isMd = (name) => /\.md$/i.test(name);
-// files MDhub opens as documents: Markdown and JSON (task 29); links, search and images — only in .md
-const isDoc = (name) => /\.(md|json)$/i.test(name);
-const extOf = (name) => (/\.json$/i.test(name) ? '.json' : '.md');
+// files MDhub opens as documents: Markdown, JSON (task 29) and canvases (task 34); links, search and images — only in .md
+const isDoc = (name) => /\.(md|json|canvas)$/i.test(name);
+const extOf = (name) => (/\.(json|canvas)$/i.exec(name)?.[0].toLowerCase() ?? '.md');
+/** A new empty canvas — JSON Canvas 1.0, in the layout canvasdoc.js writes. */
+const EMPTY_CANVAS = '{\n\t"nodes":[],\n\t"edges":[]\n}\n';
 const hashOf = (buf) => crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16);
 
 // ---------- manifest ----------
@@ -114,7 +117,7 @@ export function tree(root, { all = false } = {}) {
 
 // ---------- documents ----------
 export function readDoc(root, rel) {
-  if (!isDoc(rel)) throw bad('Only .md and .json files can be opened.');
+  if (!isDoc(rel)) throw bad('Only .md, .json and .canvas files can be opened.');
   const abs = resolveIn(root, rel);
   let buf;
   try { buf = fs.readFileSync(abs); } catch { throw new HubError(404, 'File not found: {path}', undefined, { path: rel }); }
@@ -126,7 +129,7 @@ export function statDoc(root, rel) {
 }
 /** Write with a version check. Line endings and BOM stay as in the file on disk; an unchanged file is not touched. */
 export function writeDoc(root, rel, content, baseHash) {
-  if (!isDoc(rel)) throw bad('Only .md and .json files can be saved.');
+  if (!isDoc(rel)) throw bad('Only .md, .json and .canvas files can be saved.');
   if (typeof content !== 'string') throw bad('No content.');
   const abs = resolveIn(root, rel);
   let cur = null;
@@ -261,12 +264,13 @@ export function create(root, dirRel, { title, kind, slug, format }) {
     if (!isSlug(slug)) throw bad('Slug: only lowercase Latin letters, digits and "_".');
     if (taken(slug)) throw new HubError(409, 'The name "{name}" is already taken in this folder.', undefined, { name: slug });
   } else slug = uniqueSlug(slugify(title), taken);
-  const json = kind === 'file' && format === 'json'; // a data file (task 29) — created as an empty object
-  const name = kind === 'file' ? `${slug}${json ? '.json' : '.md'}` : slug;
+  // a data file (task 29) — an empty object; a canvas (task 34) — no nodes and edges
+  const ext = kind === 'file' ? ({ json: '.json', canvas: '.canvas' })[format] ?? '.md' : '';
+  const name = `${slug}${ext}`;
   const abs = path.join(dirAbs, name);
   const man = readManifest(dirAbs);
   if (kind === 'file') {
-    fs.writeFileSync(abs, json ? '{}\n' : '', { flag: 'wx' });
+    fs.writeFileSync(abs, ext === '.json' ? '{}\n' : ext === '.canvas' ? EMPTY_CANVAS : '', { flag: 'wx' });
     man.titles[name] = title;
   } else {
     fs.mkdirSync(abs);
@@ -314,17 +318,18 @@ export function setOrder(root, dirRel, order) {
 }
 
 // ---------- moving and slug change ----------
-function allDocs(root, rel = '', acc = []) {
+function allDocs(root, rel = '', acc = [], test = isMd) {
   const abs = rel ? path.join(root, ...rel.split('/')) : root;
   for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
     if (e.name.startsWith('.')) continue;
     const r = rel ? `${rel}/${e.name}` : e.name;
-    if (e.isDirectory()) allDocs(root, r, acc); else if (e.isFile() && isMd(e.name)) acc.push(r);
+    if (e.isDirectory()) allDocs(root, r, acc, test); else if (e.isFile() && test(e.name)) acc.push(r);
   }
   return acc;
 }
 /**
- * Move a file or folder into toDir (possibly with a new slug). Links in all md files of the project are rewritten.
+ * Move a file or folder into toDir (possibly with a new slug). Links in all md files of the project are rewritten, and
+ * file cards in canvases (task 34) get the new path.
  * order — the full order of names in the target folder after the move (optional).
  */
 export function move(root, from, toDir, { slug, order } = {}) {
@@ -347,6 +352,7 @@ export function move(root, from, toDir, { slug, order } = {}) {
 
     // texts are read before the move and written after it — already at the new paths
     const docs = allDocs(root).map((p) => ({ old: p, text: fs.readFileSync(path.join(root, ...p.split('/')), 'utf8') }));
+    const canvases = allDocs(root, '', [], (n) => /\.canvas$/i.test(n)).map((p) => ({ old: p, text: fs.readFileSync(path.join(root, ...p.split('/')), 'utf8') }));
     const oldParentAbs = path.dirname(fromAbs);
     const oldMan = readManifest(oldParentAbs);
     const title = oldMan.titles[oldName];
@@ -357,6 +363,11 @@ export function move(root, from, toDir, { slug, order } = {}) {
     for (const d of docs) {
       const now = isInside(d.old, from) ? to + d.old.slice(from.length) : d.old;
       const next = rewriteLinks(d.text, d.old, now, from, to);
+      if (next != null) { writeAtomic(path.join(root, ...now.split('/')), next); rewritten++; }
+    }
+    for (const c of canvases) {
+      const now = isInside(c.old, from) ? to + c.old.slice(from.length) : c.old;
+      const next = rewriteFilePaths(c.text, from, to);
       if (next != null) { writeAtomic(path.join(root, ...now.split('/')), next); rewritten++; }
     }
 

@@ -46,6 +46,8 @@ const real = {
   syncRemotes: () => call('GET', '/api/sync/remotes'),
   syncLink: (project, remote) => call('POST', '/api/sync/link', { project, remote }),
   syncDeletions: (project, action, paths) => call('POST', '/api/sync/deletions', { project, action, paths }),
+  syncConflict: (project, path, action, content) => call('POST', '/api/sync/conflict', { project, path, action, content }),
+  syncPreview: (project, path) => call('GET', `/api/sync/preview?${qs({ project, path })}`),
   syncNow: (project) => call('POST', '/api/sync/now', { project }),
   syncDismiss: (project, path) => call('POST', '/api/sync/dismiss', { project, path }),
 };

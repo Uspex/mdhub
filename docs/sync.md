@@ -28,12 +28,18 @@ For each file MDhub compares the PC version, the server version and the version 
 
 - changed on one side — copied to the other;
 - deleted on the PC and unchanged on the server — deleted on the server too (into its `.mdhub_trash`);
-- deleted on the server and unchanged on the PC — **MDhub asks first**: a dialog lists the files with «Delete on the PC»
+- deleted on the server and unchanged on the PC — **MDhub asks first**: a dialog lists the files (title and path; a click
+  shows the file below the list) with «Delete on the PC»
   (into `.mdhub_trash`), «Keep and restore on the server» and «Later» (the sync icon and its menu keep the reminder).
   A file moved or renamed on the server is moved on the PC without asking;
 - deleted on one side and edited on the other — the edit is restored;
 - changed on both sides — the PC version keeps the name (and goes to the server), the server version is saved next to it
-  as `name.konflikt-DD-MM-YYYY-HHMM.md` on both sides and listed under conflicts in the sync menu;
+  as `name.konflikt-DD-MM-YYYY-HHMM.md` on both sides. The «Conflicts with the server» dialog opens by itself: the
+  differences line by line or either version, and per file «Take PC» (the copy goes to `.mdhub_trash`), «Take server»
+  (the PC version goes to `.mdhub_trash`), «Keep both» or «Merge by hand»: the PC version on the left, the server version
+  on the right and the result in the middle — take (→ / ←) or reject (×) each differing line, or edit the result freely,
+  then «Save the result». Until you decide, «Conflicts N» stays in the
+  header, the file and its server copy are marked in the tree, and an open file shows a bar with the same buttons;
 - `.kb.json` (titles and order) is merged automatically.
 
 On the first sync identical files are linked, files present on one side only are copied, different ones become

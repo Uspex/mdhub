@@ -27,12 +27,15 @@ export function formDialog({ title, fields, okLabel = t('Done'), onInput, submit
     const values = () => Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]));
     const body = h('div', { class: 'body' }, fields.map((f) => {
       const oninput = () => { err.textContent = ''; onInput?.(values(), inputs, f.name, hints); };
-      // options: [{ value, label }] — a drop-down list instead of a text field
-      inputs[f.name] = f.options
-        ? h('select', { onchange: oninput }, f.options.map((o) => h('option', { value: o.value, text: o.label, selected: o.value === f.value ? '' : null })))
-        : h('input', { type: f.type || 'text', value: f.value ?? '', placeholder: f.placeholder, spellcheck: 'false', autocomplete: 'off', oninput });
+      // options: [{ value, label }] — a drop-down list instead of a text field;
+      // choices: [{ value, label, icon, note }] — a row of cards, one is picked (← → move the choice)
+      inputs[f.name] = f.choices ? choiceRow(f.choices, f.value ?? f.choices[0].value, oninput)
+        : f.options
+          ? h('select', { onchange: oninput }, f.options.map((o) => h('option', { value: o.value, text: o.label, selected: o.value === f.value ? '' : null })))
+          : h('input', { type: f.type || 'text', value: f.value ?? '', placeholder: f.placeholder, spellcheck: 'false', autocomplete: 'off', oninput });
       hints[f.name] = h('div', { class: 'hint', text: f.hint ?? '' });
-      return h('label', {}, f.label, inputs[f.name], hints[f.name]);
+      // a row of cards is not a field: inside <label> a click on a card would also «click» the first card
+      return h(f.choices ? 'div' : 'label', { class: f.choices ? 'field' : null }, f.label, inputs[f.name], hints[f.name]);
     }), err);
     const ok = h('button', { class: `tb ${danger ? 'danger' : 'accent'}`, text: okLabel });
     const form = h('form', { class: 'dialog' }, h('h2', { text: title }), body,
@@ -47,6 +50,28 @@ export function formDialog({ title, fields, okLabel = t('Done'), onInput, submit
     const first = inputs[focus] ?? Object.values(inputs)[0]; // focus — name of the field to start with
     first?.focus(); first?.select?.();
   });
+}
+
+/** Cards to pick one of: the element has value, like a field. */
+function choiceRow(choices, value, onchange) {
+  const row = h('div', { class: 'choices', role: 'radiogroup' });
+  const pick = (v, focus) => {
+    row.value = v;
+    for (const b of row.children) { const on = b.dataset.value === v; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); }
+  };
+  row.append(...choices.map((c) => h('button', { class: 'choice', type: 'button', role: 'radio', 'data-value': c.value,
+    onclick: () => { pick(c.value); onchange(); } },
+  c.icon ? h('span', { class: `ico ${c.icon}` }) : null, h('span', { class: 'choice-name', text: c.label }), c.note ? h('span', { class: 'choice-note', text: c.note }) : null)));
+  row.addEventListener('keydown', (e) => {
+    const d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const i = choices.findIndex((c) => c.value === row.value);
+    pick(choices[(i + d + choices.length) % choices.length].value, true);
+    onchange();
+  });
+  pick(value);
+  return row;
 }
 
 export function confirmDialog({ title, text, okLabel = t('Yes'), danger }) {

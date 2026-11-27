@@ -95,10 +95,11 @@ export default {
   'Could not get the version from git in {path}.': 'Не получить версию из git в {path}.',
   'Unknown language: {lang}': 'Неизвестный язык: {lang}',
   // JSON (task 29)
-  'Only .md and .json files can be opened.': 'Открываются только файлы .md и .json.',
-  'Only .md and .json files can be saved.': 'Сохраняются только файлы .md и .json.',
+  'Only .md, .json and .canvas files can be opened.': 'Открываются только файлы .md, .json и .canvas.',
+  'Only .md, .json and .canvas files can be saved.': 'Сохраняются только файлы .md, .json и .canvas.',
   // transfer of files and folders (task 31)
   'A file with this name already exists: {path}': 'Уже есть файл с таким именем: {path}',
   'Already in the project: {path}': 'Уже есть в проекте: {path}',
   'This cannot be transferred to the project: {path}': 'Это нельзя перенести в проект: {path}',
+  'The server version is no longer on disk: {path}': 'Версии с сервера больше нет на диске: {path}',
 };

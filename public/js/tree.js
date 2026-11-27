@@ -16,6 +16,7 @@ export function createTree(el, cb) {
   const touch = matchMedia('(pointer: coarse)').matches;
   let root = null, project = '', selected = null, drag = null;
   let expanded = new Set(), openTabs = new Set(), dirtyTabs = new Set(), active = null;
+  let marks = new Map(); // sync: path → { kind: 'conflict' | 'copy' | 'gone', tip, run, of } (sync.js)
   const byPath = new Map(), parentOf = new Map();
 
   const storeKey = () => `mdhub:exp:${project}`;
@@ -34,12 +35,13 @@ export function createTree(el, cb) {
       : node.titled ? node.path : t('{path} — no title, the name on disk is shown', { path: node.path });
     const r = h('div', {
       class: `row ${isDir ? 'dir' : asset ? 'file asset' : 'file'}${isDir && expanded.has(node.path) ? ' open' : ''}${node.titled ? '' : ' untitled'}${node.extra ? ' extra' : ''}${selected === node.path ? ' sel' : ''}${openTabs.has(node.path) ? ' open-tab' : ''}`,
-      style: `padding-left:${6 + depth * (innerWidth <= 760 ? 14 : 18)}px`, draggable: touch || asset ? null : 'true', dataset: { path: node.path },
+      style: `padding-left:${6 + depth * (innerWidth <= 760 ? 14 : 18)}px`, draggable: touch || (asset && !img) ? null : 'true', dataset: { path: node.path },
       'data-tip': tip,
     },
     h('span', { class: 'chev' }),
-    h('span', { class: `ico ${isDir ? 'dir' : img ? 'img' : asset ? 'other' : /\.json$/i.test(node.name) ? 'json' : 'md'}` }),
-    h('span', { class: 'name', text: node.title }),
+    h('span', { class: `ico ${isDir ? 'dir' : img ? 'img' : asset ? 'other' : /\.json$/i.test(node.name) ? 'json' : /\.canvas$/i.test(node.name) ? 'canvas' : 'md'}` }),
+    h('span', { class: 'name', text: marks.get(node.path)?.kind === 'copy' ? t('server version') : node.title }),
+    markOf(node),
     dirtyTabs.has(node.path) ? h('span', { class: 'mod', 'data-tip': t('Unsaved changes') }) : null,
     touch ? h('button', { class: 'more', type: 'button', 'aria-label': t('Actions'), onclick: (e) => {
       e.stopPropagation();
@@ -53,7 +55,12 @@ export function createTree(el, cb) {
       render();
     };
     r.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); selected = node.path; render(); cb.menu(node, e.clientX, e.clientY); };
-    r.ondragstart = (e) => { drag = node; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', node.path); r.classList.add('dragging'); };
+    r.ondragstart = (e) => {
+      if (asset) { e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('application/x-mdhub-path', node.path); return; } // an image — only onto a canvas
+      drag = node; e.dataTransfer.effectAllowed = 'copyMove'; e.dataTransfer.setData('text/plain', node.path); r.classList.add('dragging');
+      // a file can also be dropped onto a canvas — it becomes a file card (TREE_MIME in canvasview.js)
+      if (node.type === 'file') e.dataTransfer.setData('application/x-mdhub-path', node.path);
+    };
     r.ondragend = () => { drag = null; clearDrop(); r.classList.remove('dragging'); };
     r.ondragover = (e) => {
       if (!drag && hasFiles(e)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; showFileDrop(node.type === 'dir' ? node.path : dirname(node.path)); return; }
@@ -61,6 +68,7 @@ export function createTree(el, cb) {
       clearDrop();
       if (!zone) return;
       e.preventDefault(); e.stopPropagation();
+      e.dataTransfer.dropEffect = 'move';
       r.classList.add(`drop-${zone}`);
     };
     r.ondrop = (e) => {
@@ -72,6 +80,13 @@ export function createTree(el, cb) {
       applyDrop(node, zone);
     };
     return r;
+  }
+
+  /** Sync mark at the end of a row: a click opens the decision window (the row itself still opens the file). */
+  function markOf(node) {
+    const m = marks.get(node.path);
+    if (!m) return null;
+    return h('span', { class: `sync-mark ${m.kind}`, 'data-tip': m.tip, onclick: (e) => { e.stopPropagation(); m.run?.(); } });
   }
 
   function dropZone(e, r, node) {
@@ -109,8 +124,13 @@ export function createTree(el, cb) {
   }
 
   function renderInto(parent, node, depth) {
+    // a server copy from a sync conflict goes right under its file, one level deeper
+    const names = new Set(node.children.map((c) => c.path));
+    const under = (c) => { const m = marks.get(c.path); return m?.kind === 'copy' && names.has(m.of) ? m.of : null; };
     for (const c of node.children) {
+      if (under(c)) continue;
       parent.append(row(c, depth));
+      for (const k of node.children) if (under(k) === c.path) parent.append(row(k, depth + 1));
       if (c.type === 'dir' && expanded.has(c.path)) renderInto(parent, c, depth + 1);
     }
   }
@@ -126,7 +146,7 @@ export function createTree(el, cb) {
   // dropping onto empty space — to the root, at the end
   el.ondragover = (e) => {
     if (!drag && hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; showFileDrop(''); return; }
-    if (drag && dirname(drag.path) !== '') e.preventDefault();
+    if (drag && dirname(drag.path) !== '') { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
   };
   el.ondragleave = (e) => { if (!el.contains(e.relatedTarget)) clearDrop(); };
   el.ondrop = (e) => {
@@ -154,6 +174,8 @@ export function createTree(el, cb) {
       render();
     },
     /** Files open in tabs, the active one and those with unsaved edits (dot on the right). */
+    /** Sync marks (sync.js): files in a conflict, their server copies, files deleted on the server. */
+    setMarks(m) { marks = m; render(); },
     setTabs(paths, activePath, dirtyPaths = []) { openTabs = new Set(paths); dirtyTabs = new Set(dirtyPaths); active = activePath; render(); },
     /** Expand folders down to the file and select it. */
     reveal(path) {

@@ -15,6 +15,8 @@ import { tr, trSrv } from './i18n.mjs';
 export const TRASH = '.mdhub_trash';
 export const FILE_MAX = 15 * 1024 * 1024;
 const MANIFEST = '.kb.json';
+const PREVIEW_TEXT = new Set(['.md', '.json', '.canvas', '.txt', '.csv', '.yaml', '.yml']);
+const PREVIEW_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
 const BAD_SEG = /[\\/:*?"<>|\x00-\x1f]/;
 
 export const hashOf = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
@@ -164,6 +166,20 @@ export function mergeManifests(localBuf, remoteBuf, baseBuf = null) {
 }
 
 /** Name of the conflict copy: «doc.md» → «doc.konflikt-22-11-2026-1830.md», not taken either here or on the server. */
+/**
+ * The title mdhub shows for a synced file: from the .kb.json of its folder (for a .kb.json itself — the folder title).
+ * manifests — { 'dir/.kb.json': text }. null — no title.
+ */
+export function manifestTitle(manifests, rel) {
+  const slash = rel.lastIndexOf('/'), dir = rel.slice(0, slash + 1), name = rel.slice(slash + 1);
+  const text = manifests?.[dir + MANIFEST];
+  if (text == null) return null;
+  let m;
+  try { m = JSON.parse(String(text).replace(/^﻿/, '')); } catch { return null; }
+  const title = name === MANIFEST ? m?.title : m?.titles?.[name];
+  return typeof title === 'string' && title.trim() ? title.trim() : null;
+}
+
 export function conflictName(rel, taken, now = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   const tag = `konflikt-${p(now.getDate())}-${p(now.getMonth() + 1)}-${now.getFullYear()}-${p(now.getHours())}${p(now.getMinutes())}`;
@@ -233,6 +249,14 @@ export function createSyncClient(settings, deps) {
     // contents that appeared on the server under a new name: a file deleted with the same contents was moved, not deleted
     const arrived = new Set(Object.entries(R).filter(([rel]) => !(rel in B)).map(([, h]) => h));
     const isPending = (rel) => st.pending.some((x) => x.path === rel);
+    // titles from the PC manifests as they were before this round: a manifest pulled from the server below
+    // no longer has the title of a file deleted there
+    const before = {};
+    for (const rel of Object.keys(L)) {
+      if (path.basename(rel) !== MANIFEST) continue;
+      try { before[rel] = fs.readFileSync(syncPath(p.root, rel), 'utf8'); } catch { /* gone */ }
+    }
+    const titleOf = (rel) => manifestTitle(before, rel) ?? manifestTitle(st.manifests, rel);
     const done = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, pending: 0 };
     const all = [...new Set([...Object.keys(L), ...Object.keys(R), ...Object.keys(B)])].sort();
     const setBase = (rel, h) => { if (h === null) delete B[rel]; else B[rel] = h; };
@@ -263,7 +287,9 @@ export function createSyncClient(settings, deps) {
             trashFile(p.root, rel, 'sync');
             setBase(rel, null); done.deletedLocal++;
           } else { // deleted on the server — the PC copy stays until the owner confirms (resolveDeletions)
-            if (!isPending(rel)) st.pending.push({ path: rel, at: new Date().toISOString() });
+            const known = st.pending.find((x) => x.path === rel);
+            if (!known) st.pending.push({ path: rel, title: titleOf(rel), at: new Date().toISOString() });
+            else known.title ??= titleOf(rel);
             done.pending++;
           }
         } else if (what === 'delete-remote') {
@@ -284,7 +310,7 @@ export function createSyncClient(settings, deps) {
             writeAtomic(path.join(p.root, ...copy.split('/')), theirs);
             await call('PUT', '/sync/v1/file', { project: remote, path: rel, base: f.hash, data: mine.toString('base64') });
             setBase(rel, hashOf(mine));
-            st.conflicts.push({ path: rel, copy, at: new Date().toISOString() });
+            st.conflicts.push({ path: rel, copy, title: titleOf(rel), at: new Date().toISOString() });
             done.conflicts++; again.add(p.id);
           }
         }
@@ -401,11 +427,66 @@ export function createSyncClient(settings, deps) {
     soon(id, 200);
     return { deleted, kept };
   }
+  /**
+   * A look at a file waiting for a decision — deleted on the server or in a conflict, both versions (only such files): text files — the text (up to 256 KB),
+   * images — kind 'image' (the client takes it from /files), others — kind 'binary'.
+   */
+  function preview(id, rel) {
+    const p = deps.projects().find((x) => x.id === id && x.sync);
+    const st = loadState(id);
+    const known = st?.pending?.some((x) => x.path === rel) || st?.conflicts?.some((c) => c.path === rel || c.copy === rel);
+    if (!p || !known) throw new HubError(404, 'File not found: {path}', undefined, { path: String(rel) });
+    let buf;
+    try { buf = fs.readFileSync(syncPath(p.root, rel)); } catch { throw new HubError(404, 'File not found: {path}', undefined, { path: rel }); }
+    const ext = path.extname(rel).toLowerCase(), size = buf.length;
+    if (PREVIEW_IMAGES.has(ext)) return { path: rel, kind: 'image', size };
+    if (!PREVIEW_TEXT.has(ext)) return { path: rel, kind: 'binary', size };
+    const max = 256 * 1024;
+    const content = buf.subarray(0, max).toString('utf8').replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+    return { path: rel, kind: ext === '.md' ? 'md' : 'text', size, content, truncated: size > max };
+  }
+  /**
+   * A conflict decision (st.conflicts: the PC version under its name, the server version in the copy):
+   * 'mine' — the copy goes to the .mdhub_trash bin; 'theirs' — the PC version goes to the bin, the copy takes its name;
+   * 'both' — both files stay, the conflict leaves the list; 'merge' — content (merged by hand) is written under the name,
+   * the PC version and the copy go to the bin. The next sync carries it to the server.
+   */
+  async function resolveConflict(id, rel, action, content) {
+    if (!['mine', 'theirs', 'both', 'merge'].includes(action)) throw new HubError(400, 'Unknown action: {action}', undefined, { action: String(action) });
+    while (running.has(id)) await running.get(id).catch(() => {}); // the state is written by a sync — wait for it
+    const p = deps.projects().find((x) => x.id === id && x.sync);
+    const st = loadState(id);
+    const c = st?.conflicts?.find((x) => x.path === rel);
+    if (!p || !c) throw new HubError(404, 'File not found: {path}', undefined, { path: String(rel) });
+    const abs = syncPath(p.root, c.path), copyAbs = syncPath(p.root, c.copy);
+    const hasCopy = fs.existsSync(copyAbs);
+    if (action === 'merge') {
+      if (typeof content !== 'string') throw new HubError(400, 'No content.');
+      // line breaks and BOM — as in the PC file
+      const mine = fs.existsSync(abs) ? fs.readFileSync(abs) : Buffer.alloc(0), text = mine.toString('utf8');
+      let out = content.replace(/\r\n?/g, '\n');
+      if (/\r\n/.test(text)) out = out.replace(/\n/g, '\r\n');
+      if (text.startsWith('\uFEFF')) out = '\uFEFF' + out;
+      if (mine.length) trashFile(p.root, c.path, 'conflict');
+      writeAtomic(abs, Buffer.from(out, 'utf8'));
+      if (hasCopy) trashFile(p.root, c.copy, 'conflict');
+    } else if (action === 'theirs') {
+      if (!hasCopy) throw new HubError(409, 'The server version is no longer on disk: {path}', undefined, { path: c.copy });
+      if (fs.existsSync(abs)) trashFile(p.root, c.path, 'conflict');
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.renameSync(copyAbs, abs);
+    } else if (action === 'mine' && hasCopy) trashFile(p.root, c.copy, 'conflict');
+    st.conflicts = st.conflicts.filter((x) => x !== c);
+    saveState(id, st);
+    if (action !== 'both') deps.changed?.(id);
+    deps.log?.(`sync ${id}: ${JSON.stringify({ conflict: c.path, decision: action })}`);
+    soon(id, 200);
+  }
   function dismiss(id, rel) {
     const st = loadState(id);
     if (!st) return;
     st.conflicts = rel ? st.conflicts.filter((c) => c.path !== rel && c.copy !== rel) : [];
     saveState(id, st);
   }
-  return { enabled, start, run, soon, status, remotes, link, dismiss, resolveDeletions };
+  return { enabled, start, run, soon, status, remotes, link, dismiss, resolveDeletions, resolveConflict, preview };
 }

@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { decide, mergeManifests, conflictName, scanFiles, syncPath, hashOf } from '../server/sync.mjs';
 import { parseEnv } from '../server/env.mjs';
+import { diffLines, hunks, toLines } from '../public/js/shared/linediff.js';
+import { mergeStart, regions, placed, takeLine, dropLine, takeBlock } from '../public/js/shared/merge.js';
 
 test('sync: decision from three states', () => {
   assert.equal(decide('a', 'a', null), 'same');
@@ -65,4 +67,47 @@ test('sync: folder walk includes md, images and .kb.json; skips trash, .git and 
 test('settings: .env parsing', () => {
   const env = parseEnv('﻿# comment\nMDHUB_MODE=server\nexport MDHUB_PORT = 34902\nMDHUB_PASSWORD="пароль с # и пробелом"\nMDHUB_X=abc # tail\nMDHUB_Y=\'q\'\njunk\n');
   assert.deepEqual(env, { MDHUB_MODE: 'server', MDHUB_PORT: '34902', MDHUB_PASSWORD: 'пароль с # и пробелом', MDHUB_X: 'abc', MDHUB_Y: 'q' });
+});
+
+test('sync: line diff of two versions for the conflict window', () => {
+  const ops = (d) => d.map((x) => x.op + x.text).join('|');
+  assert.equal(ops(diffLines('a\nb\nc\n', 'a\nb\nc\n')), '=a|=b|=c');
+  assert.equal(ops(diffLines('a\nb\nc', 'a\nX\nc')), '=a|-b|+X|=c');
+  assert.equal(ops(diffLines('a\nc', 'a\nb\nc')), '=a|+b|=c');
+  assert.equal(ops(diffLines('a\r\nb\r\n', 'a\nb\nz\n')), '=a|=b|+z'); // line endings do not count
+  const big = Array.from({ length: 2100 }, (_, i) => 'line ' + i);
+  assert.equal(diffLines(big.join('\n'), big.map((x) => x + '!').join('\n')), null); // too different — not compared
+  const long = Array.from({ length: 20 }, (_, i) => 'l' + i), changed = [...long];
+  changed[10] = 'X';
+  const shown = hunks(diffLines(long.join('\n'), changed.join('\n')), 2).map((x) => (x.op === 'skip' ? `skip${x.count}` : x.op + x.text));
+  assert.equal(shown.join('|'), 'skip8|=l8|=l9|-l10|+X|=l11|=l12|skip7');
+});
+
+
+test('sync: manual merge — blocks, their place in the result, taking and dropping lines', () => {
+  const A = ['# Бой', '', 'Удар — 12', 'Конец'], B = ['# Бой', '', 'Удар — 8', 'Блок — 4', 'Конец'];
+  const { hunks: H, start } = mergeStart(A, B);
+  assert.deepEqual(start, ['# Бой', '', 'Конец']); // only the common lines
+  assert.equal(H.length, 1);
+  assert.deepEqual([H[0].a.map((x) => x.text), H[0].b.map((x) => x.text)], [['Удар — 12'], ['Удар — 8', 'Блок — 4']]);
+  let C = start;
+  const r = () => regions(A, B, C, H)[0];
+  assert.deepEqual(r(), { from: 2, to: 2 });
+  C = takeLine(C, r(), H[0], 'b', 1);
+  C = takeLine(C, r(), H[0], 'a', 0);  // the PC line goes before the server lines
+  C = takeLine(C, r(), H[0], 'b', 0);  // after the PC lines, before the later server line
+  assert.deepEqual(C, ['# Бой', '', 'Удар — 12', 'Удар — 8', 'Блок — 4', 'Конец']);
+  assert.deepEqual(placed(C, r(), H[0]), { a: [2], b: [3, 4] });
+  C = dropLine(C, r(), H[0], 'a', 0);
+  assert.deepEqual(C, ['# Бой', '', 'Удар — 8', 'Блок — 4', 'Конец']);
+  // edited by hand: the changed line no longer counts as taken, the edited common line still bounds the block
+  C = ['# Бой!', '', 'Удар — 9', 'Блок — 4', 'Конец'];
+  assert.deepEqual(placed(C, r(), H[0]), { a: [-1], b: [-1, 3] });
+  // two blocks; a whole side of the second one
+  const A2 = toLines('a\nx1\nm\ny1\nz\n'), B2 = toLines('a\nx2\nm\ny2\ny3\nz\n');
+  const m2 = mergeStart(A2, B2);
+  assert.equal(m2.hunks.length, 2);
+  let C2 = takeBlock(A2, B2, m2.start, m2.hunks, 1, 'b');
+  C2 = takeBlock(A2, B2, C2, m2.hunks, 0, 'a');
+  assert.deepEqual(C2, ['a', 'x1', 'm', 'y2', 'y3', 'z']);
 });

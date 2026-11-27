@@ -5,6 +5,7 @@ import { formDialog, confirmDialog, pickFile, linkDialog } from './dialogs.js';
 import { createTree, isImage } from './tree.js';
 import { createImageTab } from './imgview.js';
 import { createJsonTab } from './jsonview.js';
+import { createCanvasTab } from './canvasview.js';
 import { itemsFromDrop, itemsFromFiles, transferDialog } from './transfer.js';
 import { createFindPanel } from './findpanel.js';
 import { locate } from './shared/search.js';
@@ -45,11 +46,13 @@ const tree = createTree($('#tree'), {
 const tab = (path = S.active) => S.tabs.find((x) => x.path === path);
 const isImgTab = (x) => x?.ed.kind === 'image';
 const isJsonTab = (x) => x?.ed.kind === 'json';
-const isDocTab = (x) => !!x && !isImgTab(x) && !isJsonTab(x);
+const isCanvasTab = (x) => x?.ed.kind === 'canvas';
+const isDocTab = (x) => !!x && !isImgTab(x) && !isJsonTab(x) && !isCanvasTab(x);
 const isJson = (path) => /\.json$/i.test(path);
-/** The active tab if it is a Markdown document (not an image or JSON): links, tables and the table of contents go into it. */
+const isCanvas = (path) => /\.canvas$/i.test(path);
+/** The active tab if it is a Markdown document (not an image, JSON or a canvas): links, tables and the table of contents go into it. */
 const docTab = () => { const x = tab(); return isDocTab(x) ? x : null; };
-const tabIcon = (path) => (isImage(path) ? 'img' : isJson(path) ? 'json' : 'md');
+const tabIcon = (path) => (isImage(path) ? 'img' : isJson(path) ? 'json' : isCanvas(path) ? 'canvas' : 'md');
 const projectTitle = () => S.projects.find((p) => p.id === S.project)?.title ?? '';
 const fail = (e) => toast(e.message, true);
 // demo: everything except text editing is unavailable — a hint instead of a dialog that would save nothing
@@ -91,6 +94,7 @@ async function refreshTree() {
     if (isImgTab(x) && !showAll) continue;
     x.gone = !node;
     if (node) x.title = node.title;
+    x.ed.refresh?.(); // canvases: file cards show titles and files from the tree
   }
   renderTabs();
   return true;
@@ -184,7 +188,7 @@ function renderTabs() {
   for (const x of S.tabs) x.ed.el.hidden = x.path !== S.active;
   tab()?.ed.shown();
   $('#empty').hidden = !!S.active;
-  $('#toolbar').hidden = !S.active || !isDocTab(tab()); // image and JSON tabs have their own toolbars
+  $('#toolbar').hidden = !S.active || !isDocTab(tab()); // image, JSON and canvas tabs have their own toolbars
   tree.setTabs(S.tabs.map((x) => x.path), S.active, S.tabs.filter((x) => x.dirty).map((x) => x.path));
   renderNotice(); renderStatus(); saveSession();
 }
@@ -210,6 +214,7 @@ async function openFile(path, show = true) {
   if (tab(path)) { if (show) { activate(path); if (narrow()) showTree(false); } return; }
   if (isImage(path)) return openImage(path, show);
   if (isJson(path)) return openJson(path, show);
+  if (isCanvas(path)) return openCanvas(path, show);
   let doc;
   try { doc = await api.file(S.project, path); } catch (e) { fail(e); return; }
   const d = { path, title: tree.node(path)?.title ?? stem(basename(path)), hash: doc.hash, eol: doc.eol, saved: doc.content, dirty: false, gone: false, conflict: false, saving: null, timer: 0 };
@@ -228,6 +233,28 @@ async function openJson(path, show = true) {
   d.ed = createJsonTab(doc.content, createJsonText, {
     change: () => onChange(d), status: () => { if (tab() === d) renderStatus(); }, copy,
     get viewKey() { return `mdhub:jsonview:${S.project}:${d.path}`; },
+  });
+  d.ed.el.hidden = true;
+  $('#editors').append(d.ed.el);
+  S.tabs.push(d);
+  if (show) { activate(path); if (narrow()) showTree(false); } else renderTabs();
+}
+/** A canvas (task 34) — the board and the text of the file (canvasview.js); saving and edits on disk — as for documents. */
+async function openCanvas(path, show = true) {
+  let doc;
+  try { doc = await api.file(S.project, path); } catch (e) { fail(e); return; }
+  const d = { path, title: tree.node(path)?.title ?? stem(basename(path)), hash: doc.hash, eol: doc.eol, saved: doc.content, dirty: false, gone: false, conflict: false, saving: null, timer: 0 };
+  d.ed = createCanvasTab(doc.content, createJsonText, {
+    change: () => onChange(d), status: () => { if (tab() === d) renderStatus(); },
+    get viewKey() { return `mdhub:canvasview:${S.project}:${d.path}`; },
+    openLink: (url) => openLink(d, url),
+    // a file card: the path is from the project root (JSON Canvas)
+    openFile: (p) => { const target = normalize(p); if (tree.node(target)?.type === 'file' || isImage(target)) { tree.reveal(target); openFile(target); } else toast(t('No file at this link: {path}', { path: target }), true); },
+    // file cards: title from the tree, md text, image address, a file picked from the project
+    fileInfo: (p) => { const n = tree.node(normalize(p)); return { title: n?.title ?? basename(p), exists: !!n || isImage(p) }; },
+    readFile: (p) => api.file(S.project, normalize(p)).then((r) => r.content),
+    fileUrl: (p) => fileUrl(normalize(p)),
+    pickFile: async () => (await pickFile({ title: t('File on the canvas'), files: tree.files() }))?.path ?? null,
   });
   d.ed.el.hidden = true;
   $('#editors').append(d.ed.el);
@@ -361,7 +388,7 @@ function renderStatus() {
     const path = x.path, btn = h('button', { class: 'tb icon crumb-copy', 'data-tip': t('Copy the file address from the project root'), 'aria-label': t('Copy the file address'), onclick: () => copy(path) }, h('span', { class: 'ico copy' }));
     cr.replaceChildren(crumbs(path), btn);
   }
-  if (isJsonTab(x)) return el.replaceChildren(...statusExtra(x), ...x.ed.statusParts.map((p) => h('span', { class: p.err ? 'st-err' : '', text: p.text })), h('span', { text: t('{n} chars', { n: x.ed.value.length }) }), h('span', { text: x.eol }));
+  if (isJsonTab(x) || isCanvasTab(x)) return el.replaceChildren(...statusExtra(x), ...x.ed.statusParts.map((p) => h('span', { class: p.err ? 'st-err' : '', text: p.text })), h('span', { text: t('{n} chars', { n: x.ed.value.length }) }), h('span', { text: x.eol }));
   if (img) return el.replaceChildren(...statusExtra(x), h('span', { text: x.ed.info }), h('span', { text: basename(x.path).split('.').pop().toUpperCase() }));
   el.replaceChildren(...statusExtra(x), h('span', { text: c.cell ? t('Ln {line}, cell {cell}, col {col}', { line: c.line, cell: c.cell.c + 1, col: c.col }) : t('Ln {line}, col {col}', { line: c.line, col: c.col }) }), h('span', { text: t('{n} chars', { n: x.ed.value.length }) }), h('span', { text: x.eol }));
 }
@@ -403,14 +430,15 @@ async function newItem(kind, dir = tree.currentDir()) {
   const v = await formDialog({
     title: what, okLabel: t('Create'),
     fields: [{ name: 'title', label: t('Title'), placeholder: kind === 'file' ? t('Core loop') : t('Game design') },
-      // a file is a Markdown document or JSON data (task 29)
-      kind === 'file' ? { name: 'format', label: t('Kind'), value: 'md', options: [{ value: 'md', label: t('Document (.md)') }, { value: 'json', label: t('Data (.json)') }] } : null,
+      // a file is a Markdown document, JSON data (task 29) or a canvas (task 34)
+      kind === 'file' ? { name: 'format', label: t('Kind'), value: 'md', choices: [{ value: 'md', label: t('Document'), icon: 'md', note: '.md' },
+        { value: 'json', label: t('Data'), icon: 'json', note: '.json' }, { value: 'canvas', label: t('Canvas'), icon: 'canvas', note: '.canvas' }] } : null,
       { name: 'slug', label: t('Name on disk (slug)'), hint: '' }].filter(Boolean),
     onInput: (vals, inputs, changed, hints) => {
       if (changed === 'slug') touched = inputs.slug.value !== '';
       if (!touched) inputs.slug.value = vals.title ? slugify(vals.title) : '';
       const s = inputs.slug.value.trim();
-      hints.slug.textContent = s ? `${dir ? dir + '/' : ''}${s}${kind === 'file' ? (vals.format === 'json' ? '.json' : '.md') : ''}` : t('Filled in with a transliteration of the title. A taken name gets a number.');
+      hints.slug.textContent = s ? `${dir ? dir + '/' : ''}${s}${kind === 'file' ? ({ json: '.json', canvas: '.canvas' })[vals.format] ?? '.md' : ''}` : t('Filled in with a transliteration of the title. A taken name gets a number.');
     },
     submit: async (vals) => {
       if (!vals.title) throw new Error(t('Enter a title.'));

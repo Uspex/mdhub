@@ -26,6 +26,9 @@ subscription. So I built MDhub.
   in the tree — «Ссылки и изображения». For new files MDhub suggests a transliterated, lowercase name with underscores.
 - **JSON files.** `.json` files sit in the tree next to documents and open as a tree, a table (for an array of objects)
   or text with highlighting and error marks. Edits change only the value you edit — indents and key order stay.
+- **Canvases.** `.canvas` files (the open JSON Canvas format) are boards: Markdown cards, project files and images
+  dragged from the tree, links, groups, connections with arrows and labels, colors and freehand drawing; pan and zoom
+  with the mouse or fingers. The file stays plain JSON — one card or connection per line.
 - **Bringing files in.** Drag files and whole folders from Explorer onto the tree (or use «Upload files…»). Before
   anything is copied you see a tree of what will and won't be transferred, and why; names are kept as they are.
 - **Navigation.** Open documents in tabs, follow links between pages and search the whole project at once.

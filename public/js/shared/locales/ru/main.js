@@ -103,8 +103,8 @@ export default {
   'The match is no longer in the file — search again.': 'Совпадения в файле уже нет — повторите поиск.',
   // JSON (task 29)
   'Kind': 'Вид',
-  'Document (.md)': 'Документ (.md)',
-  'Data (.json)': 'Данные (.json)',
+  'Document': 'Документ',
+  'Data': 'Данные',
   // transfer of files and folders (task 31)
   'Upload files…': 'Загрузить файлы…',
   'Upload a folder…': 'Загрузить папку…',
