@@ -24,6 +24,10 @@ subscription. So I built MDhub.
   folder.
 - **Folder and file tree.** Reorder sections and give them titles in any language: on disk it is `links_and_images.md`,
   in the tree — «Ссылки и изображения». For new files MDhub suggests a transliterated, lowercase name with underscores.
+- **JSON files.** `.json` files sit in the tree next to documents and open as a tree, a table (for an array of objects)
+  or text with highlighting and error marks. Edits change only the value you edit — indents and key order stay.
+- **Bringing files in.** Drag files and whole folders from Explorer onto the tree (or use «Upload files…»). Before
+  anything is copied you see a tree of what will and won't be transferred, and why; names are kept as they are.
 - **Navigation.** Open documents in tabs, follow links between pages and search the whole project at once.
 - **Working alongside AI.** When an agent changes an open document on disk, MDhub picks up the edit. If the editor has
   unsaved changes, MDhub pauses autosave and reports a conflict.

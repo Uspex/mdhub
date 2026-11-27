@@ -6,3 +6,11 @@ export async function loadEditor() {
   }
   return import('./editor-plain.js');
 }
+
+/** Text of a JSON tab (task 29): CodeMirror with the JSON language if the libraries are there; otherwise a plain field. */
+export async function loadJsonText() {
+  if (document.querySelector('script[type="importmap"]')) {
+    try { return await import('./jsontext-cm.js'); } catch (e) { console.error('CodeMirror JSON failed to load, using the plain text field:', e); }
+  }
+  return import('./jsontext-plain.js');
+}

@@ -327,6 +327,105 @@ test('list indent: nest under the sibling text, back to the parent, sub-items mo
   assert.deepEqual(r.out, ['- a\n- b', 4, 4], 'a caret inside the removed indent stays at the start of the line');
 });
 
+test('JSON: parsing with positions, errors with a place, edits change only their own text, formatting', async () => {
+  const J = await import('../public/js/shared/jsondoc.js');
+  const src = '{\n    "name": "Дрон",\n    "hp": 40,\n    "tags": ["a", "b"],\n    "big": 12345678901234567890,\n    "esc": "q\\"x\\u0041",\n    "o": {}\n}\n';
+  const root = J.parseJson(src);
+  assert.equal(root.type, 'object');
+  assert.deepEqual(root.props.map((p) => p.key), ['name', 'hp', 'tags', 'big', 'esc', 'o']);
+  assert.equal(J.nodeAt(root, ['tags', 1]).value, 'b');
+  assert.equal(J.nodeAt(root, ['esc']).value, 'q"xA');
+  assert.equal(J.pathText(['items', 3, 'name']), 'items[3].name');
+  assert.equal(J.pathText(['a b', 0]), '["a b"][0]');
+  const edit = (text, ch) => J.applyChange(text, ch);
+  // value and key: only their text changes; Cyrillic, indents and the big number stay as they are
+  let out = edit(src, J.setValue(J.nodeAt(root, ['hp']), '45'));
+  assert.equal(out, src.replace('"hp": 40', '"hp": 45'));
+  out = edit(src, J.renameKey(root.props[0], 'title'));
+  assert.equal(out, src.replace('"name"', '"title"'));
+  // insert at the end — with the neighbours' indent; into an empty object — with the file's indent unit
+  out = edit(src, J.insertAt(src, root, '"new"', { key: 'k' }));
+  assert.equal(out, src.replace('"o": {}\n}', '"o": {},\n    "k": "new"\n}'));
+  out = edit(src, J.insertAt(src, J.nodeAt(root, ['o']), '1', { key: 'x' }));
+  assert.equal(out, src.replace('"o": {}', '"o": {\n        "x": 1\n    }'));
+  out = edit(src, J.insertAt(src, J.nodeAt(root, ['tags']), '"c"'));
+  assert.equal(out, src.replace('["a", "b"]', '["a", "b", "c"]'));
+  out = edit(src, J.insertAt(src, J.nodeAt(root, ['tags']), '"z"', { at: 0 }));
+  assert.equal(out, src.replace('["a", "b"]', '["z", "a", "b"]'));
+  // removal takes its comma along: middle, last, the only one
+  assert.equal(edit(src, J.removeAt(root, 1)), src.replace('"hp": 40,\n    ', ''));
+  assert.equal(edit(src, J.removeAt(root, 5)), src.replace(',\n    "o": {}', ''));
+  assert.equal(edit('[1]', J.removeAt(J.parseJson('[1]'), 0)), '[]');
+  // CRLF file: the neighbours' separator carries \r\n
+  const crlf = '{\r\n  "a": 1,\r\n  "b": 2\r\n}';
+  assert.equal(edit(crlf, J.insertAt(crlf, J.parseJson(crlf), 'true', { key: 'c' })), '{\r\n  "a": 1,\r\n  "b": 2,\r\n  "c": true\r\n}');
+  // errors — with a place
+  const err = (text) => { try { J.parseJson(text); return null; } catch (e) { return [e.message, J.lineCol(text, e.pos)]; } };
+  assert.deepEqual(err('{\n  "a": 1,\n}'), ['Extra comma before "}"', { line: 3, col: 1 }]);
+  assert.deepEqual(err('{"a" 1}'), ['Expected ":" after the property name', { line: 1, col: 6 }]);
+  assert.deepEqual(err('[1, 2'), ['Unexpected end of the file', { line: 1, col: 6 }]);
+  assert.deepEqual(err('{"a": "x\n"}'), ['Unterminated string', { line: 1, col: 9 }]);
+  assert.deepEqual(err(''), ['The file is empty', { line: 1, col: 1 }]);
+  assert.deepEqual(err('{} x'), ['Unexpected text after the end of the data', { line: 1, col: 4 }]);
+  assert.equal(err('\ufeff{"a": [1, -2.5e3, null, false]}'), null, 'BOM and all kinds of literals');
+  // typed text → literal: the type is kept, for null — guessed
+  assert.equal(J.literalOf('42', 'string'), '"42"');
+  assert.equal(J.literalOf('42', 'number'), '42');
+  assert.throws(() => J.literalOf('4x', 'number'), /Not a number/);
+  assert.equal(J.literalOf('42', 'null'), '42');
+  assert.equal(J.literalOf('true', 'null'), 'true');
+  assert.equal(J.literalOf('Дрон', 'null'), '"Дрон"');
+  assert.equal(J.emptyLike('', J.parseJson('{"a": "x", "n": 1, "o": {"z": 1}}')), '{"a": "", "n": 0, "o": {}}');
+  // formatting: literals as in the text (the big number is not rounded), the file's indent, the trailing newline kept
+  assert.equal(J.formatJson('{"a":[1,{"b":12345678901234567890}],"e":[],"s":"\\u0041"}\n'), '{\n  "a": [\n    1,\n    {\n      "b": 12345678901234567890\n    }\n  ],\n  "e": [],\n  "s": "\\u0041"\n}\n');
+  assert.equal(J.indentUnit(src), '    ');
+  assert.equal(J.indentUnit('{\n\t"a": 1\n}'), '\t');
+  assert.equal(J.isArrayOfObjects(J.parseJson('[{"a":1},{"b":2}]')), true);
+  assert.equal(J.freeKey(root, 'name'), 'name_2');
+});
+
+test('storage: .json files — in the tree, read and written, created with {}, the slug change keeps .json', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mdhub-json-'));
+  try {
+    const made = store.create(root, '', { title: 'Настройки врагов', kind: 'file', format: 'json' }); // i18n-ok — Cyrillic test data
+    assert.equal(made.path, 'nastroyki_vragov.json');
+    assert.equal(fs.readFileSync(path.join(root, made.path), 'utf8'), '{}\n');
+    assert.equal(store.create(root, '', { title: 'Nastroyki vragov', kind: 'file' }).path, 'nastroyki_vragov_2.md', 'the slug is taken by the .json — the .md gets a number');
+    const node = store.tree(root).tree.children.find((c) => c.name === 'nastroyki_vragov.json');
+    assert.equal(node.type, 'file'); assert.equal(node.title, 'Настройки врагов'); // i18n-ok — test data
+    const doc = store.readDoc(root, made.path);
+    assert.equal(store.writeDoc(root, made.path, '{\n  "a": 1\n}\n', doc.hash).changed, true);
+    assert.equal(store.move(root, made.path, '', { slug: 'enemies' }).path, 'enemies.json');
+    assert.throws(() => store.readDoc(root, 'x.txt'), /Only \.md and \.json/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('transfer into the project: names as they are, folders created, no overwrite, only allowed types and sizes', async () => {
+  const { uploadProblem, UPLOAD_MAX } = await import('../public/js/shared/upload.js');
+  assert.equal(uploadProblem('Отчёт за май.pdf'), null, 'Cyrillic and spaces are fine'); // i18n-ok — Cyrillic test data
+  assert.equal(uploadProblem('run.exe').msg, 'Type .{ext} is not supported');
+  assert.equal(uploadProblem('README').msg, 'A file without an extension');
+  assert.equal(uploadProblem('.env').msg, 'Hidden file');
+  assert.equal(uploadProblem('node_modules', { dir: true }).msg, 'Libraries folder');
+  assert.equal(uploadProblem('big.png', { size: UPLOAD_MAX + 1 }).msg, 'Larger than 15 MB');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mdhub-up-'));
+  try {
+    assert.deepEqual(store.upload(root, 'Мои документы', null), { path: 'Мои документы', dir: true }); // i18n-ok — test data
+    store.upload(root, 'Мои документы/Глава 1/План игры.md', Buffer.from('# План\n')); // i18n-ok — test data
+    assert.equal(fs.readFileSync(path.join(root, 'Мои документы', 'Глава 1', 'План игры.md'), 'utf8'), '# План\n', 'the name and the folders exactly as given'); // i18n-ok — test data
+    assert.throws(() => store.upload(root, 'Мои документы/Глава 1/План игры.md', Buffer.from('x')), (e) => e.status === 409); // i18n-ok — test data
+    assert.equal(fs.readFileSync(path.join(root, 'Мои документы', 'Глава 1', 'План игры.md'), 'utf8'), '# План\n', 'not overwritten'); // i18n-ok — test data
+    assert.throws(() => store.upload(root, 'tools/run.exe', Buffer.from('x')), (e) => e.status === 400);
+    assert.throws(() => store.upload(root, '.git/config.txt', Buffer.from('x')), (e) => e.status === 400);
+    assert.throws(() => store.upload(root, '../out.md', Buffer.from('x')), (e) => e.status === 400);
+    assert.throws(() => store.upload(root, 'node_modules/a.md', Buffer.from('x')), (e) => e.status === 400);
+    assert.ok(!fs.existsSync(path.join(root, 'tools')), 'a refused file creates no folders');
+    assert.deepEqual(store.existing(root, ['Мои документы/Глава 1/План игры.md', 'Мои документы/нет.md', '../x']), ['Мои документы/Глава 1/План игры.md']); // i18n-ok — test data
+    const node = store.tree(root).tree.children[0];
+    assert.equal(node.title, 'Мои документы', 'the tree shows the folder under its own name'); // i18n-ok — test data
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('Windows window: project root and title for a file from Explorer', async () => {
   const { folderTitle, projectRootFor } = await import('../server/desktop.mjs');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mdhub-desk-'));

@@ -4,9 +4,7 @@ export default {
   'No path given.': 'Путь не задан.',
   'Invalid path: {path}': 'Недопустимый путь: {path}',
   'Path outside the project: {path}': 'Путь вне проекта: {path}',
-  'Only .md files can be opened.': 'Открываются только файлы .md.',
   'File not found: {path}': 'Файла нет: {path}',
-  'Only .md files can be saved.': 'Сохраняются только файлы .md.',
   'No content.': 'Нет содержимого.',
   'The file was deleted or moved on disk.': 'Файл удалён или перемещён на диске.',
   'The file was changed on disk after it was opened.': 'Файл изменён на диске после открытия.',
@@ -96,4 +94,11 @@ export default {
   'code {code}': 'код {code}',
   'Could not get the version from git in {path}.': 'Не получить версию из git в {path}.',
   'Unknown language: {lang}': 'Неизвестный язык: {lang}',
+  // JSON (task 29)
+  'Only .md and .json files can be opened.': 'Открываются только файлы .md и .json.',
+  'Only .md and .json files can be saved.': 'Сохраняются только файлы .md и .json.',
+  // transfer of files and folders (task 31)
+  'A file with this name already exists: {path}': 'Уже есть файл с таким именем: {path}',
+  'Already in the project: {path}': 'Уже есть в проекте: {path}',
+  'This cannot be transferred to the project: {path}': 'Это нельзя перенести в проект: {path}',
 };

@@ -38,7 +38,7 @@ export function createTree(el, cb) {
       'data-tip': tip,
     },
     h('span', { class: 'chev' }),
-    h('span', { class: `ico ${isDir ? 'dir' : img ? 'img' : asset ? 'other' : 'md'}` }),
+    h('span', { class: `ico ${isDir ? 'dir' : img ? 'img' : asset ? 'other' : /\.json$/i.test(node.name) ? 'json' : 'md'}` }),
     h('span', { class: 'name', text: node.title }),
     dirtyTabs.has(node.path) ? h('span', { class: 'mod', 'data-tip': t('Unsaved changes') }) : null,
     touch ? h('button', { class: 'more', type: 'button', 'aria-label': t('Actions'), onclick: (e) => {
@@ -56,6 +56,7 @@ export function createTree(el, cb) {
     r.ondragstart = (e) => { drag = node; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', node.path); r.classList.add('dragging'); };
     r.ondragend = () => { drag = null; clearDrop(); r.classList.remove('dragging'); };
     r.ondragover = (e) => {
+      if (!drag && hasFiles(e)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; showFileDrop(node.type === 'dir' ? node.path : dirname(node.path)); return; }
       const zone = dropZone(e, r, node);
       clearDrop();
       if (!zone) return;
@@ -63,6 +64,7 @@ export function createTree(el, cb) {
       r.classList.add(`drop-${zone}`);
     };
     r.ondrop = (e) => {
+      if (!drag && hasFiles(e)) { e.preventDefault(); e.stopPropagation(); clearDrop(); cb.dropFiles?.(node.type === 'dir' ? node.path : dirname(node.path), e.dataTransfer); return; }
       const zone = dropZone(e, r, node);
       clearDrop();
       if (!zone) return;
@@ -81,7 +83,14 @@ export function createTree(el, cb) {
   }
   /** Names for the order in .kb.json: other files don't take part in the order. */
   const ordered = (dir) => dir.children.filter((c) => c.type !== 'asset').map((c) => c.name);
-  function clearDrop() { for (const x of el.querySelectorAll('.drop-before,.drop-after,.drop-inside')) x.classList.remove('drop-before', 'drop-after', 'drop-inside'); }
+  function clearDrop() { for (const x of el.querySelectorAll('.drop-before,.drop-after,.drop-inside')) x.classList.remove('drop-before', 'drop-after', 'drop-inside'); el.classList.remove('drop-root'); }
+  // files from outside (Explorer): the folder they go into is highlighted, the root — the whole tree
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  function showFileDrop(dir) {
+    clearDrop();
+    const row = dir && [...el.children].find((x) => x.dataset?.path === dir);
+    if (row) row.classList.add('drop-inside'); else el.classList.add('drop-root');
+  }
 
   function applyDrop(target, zone) {
     const moving = drag;
@@ -115,8 +124,15 @@ export function createTree(el, cb) {
   }
 
   // dropping onto empty space — to the root, at the end
-  el.ondragover = (e) => { if (drag && dirname(drag.path) !== '') e.preventDefault(); };
-  el.ondrop = (e) => { if (!drag) return; e.preventDefault(); cb.move(drag, '', [...ordered(root), drag.name]); };
+  el.ondragover = (e) => {
+    if (!drag && hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; showFileDrop(''); return; }
+    if (drag && dirname(drag.path) !== '') e.preventDefault();
+  };
+  el.ondragleave = (e) => { if (!el.contains(e.relatedTarget)) clearDrop(); };
+  el.ondrop = (e) => {
+    if (!drag && hasFiles(e)) { e.preventDefault(); clearDrop(); cb.dropFiles?.('', e.dataTransfer); return; }
+    if (!drag) return; e.preventDefault(); cb.move(drag, '', [...ordered(root), drag.name]);
+  };
   el.oncontextmenu = (e) => { e.preventDefault(); cb.menu(null, e.clientX, e.clientY); };
   el.onkeydown = (e) => {
     const node = byPath.get(selected);

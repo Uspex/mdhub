@@ -7,6 +7,7 @@ import { slugify, isSlug, uniqueSlug } from '../public/js/shared/slug.js';
 import { dirname, basename, stem, isInside } from '../public/js/shared/paths.js';
 import { rewriteLinks } from '../public/js/shared/links.js';
 import { searchDocs } from '../public/js/shared/search.js';
+import { uploadProblem } from '../public/js/shared/upload.js';
 
 export const MANIFEST = '.kb.json';
 export const TRASH = '.mdhub_trash';
@@ -32,6 +33,9 @@ export function resolveIn(root, rel) {
   return abs;
 }
 const isMd = (name) => /\.md$/i.test(name);
+// files MDhub opens as documents: Markdown and JSON (task 29); links, search and images — only in .md
+const isDoc = (name) => /\.(md|json)$/i.test(name);
+const extOf = (name) => (/\.json$/i.test(name) ? '.json' : '.md');
 const hashOf = (buf) => crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16);
 
 // ---------- manifest ----------
@@ -80,7 +84,7 @@ function scan(root, rel, all) {
       const sub = scan(root, childRel, all);
       if (sub.visible) items.push(sub.node);
       else if (all) { sub.node.extra = true; items.push(sub.node); other++; } else other++;
-    } else if (e.isFile() && isMd(e.name)) {
+    } else if (e.isFile() && isDoc(e.name)) {
       items.push({ type: 'file', name: e.name, path: childRel, title: man.titles[e.name] ?? stem(e.name), titled: e.name in man.titles });
     } else {
       if (all && e.isFile()) items.push({ type: 'asset', name: e.name, path: childRel, title: e.name, titled: true });
@@ -110,7 +114,7 @@ export function tree(root, { all = false } = {}) {
 
 // ---------- documents ----------
 export function readDoc(root, rel) {
-  if (!isMd(rel)) throw bad('Only .md files can be opened.');
+  if (!isDoc(rel)) throw bad('Only .md and .json files can be opened.');
   const abs = resolveIn(root, rel);
   let buf;
   try { buf = fs.readFileSync(abs); } catch { throw new HubError(404, 'File not found: {path}', undefined, { path: rel }); }
@@ -122,7 +126,7 @@ export function statDoc(root, rel) {
 }
 /** Write with a version check. Line endings and BOM stay as in the file on disk; an unchanged file is not touched. */
 export function writeDoc(root, rel, content, baseHash) {
-  if (!isMd(rel)) throw bad('Only .md files can be saved.');
+  if (!isDoc(rel)) throw bad('Only .md and .json files can be saved.');
   if (typeof content !== 'string') throw bad('No content.');
   const abs = resolveIn(root, rel);
   let cur = null;
@@ -200,6 +204,37 @@ export function replaceImage(root, rel, buf) {
   return { path: rel, hash: hashOf(buf) };
 }
 
+// ---------- transfer of files and folders into the project (task 31) ----------
+/**
+ * Put a file (buf) or a folder (buf = null) at rel exactly under its own name — no slug, nothing renamed. Missing parent
+ * folders are created; an existing file is never overwritten (409). What may be transferred — shared/upload.js.
+ */
+export function upload(root, rel, buf) {
+  const abs = resolveIn(root, String(rel ?? ''));
+  if (!rel) throw bad('No path given.');
+  const segs = rel.split('/');
+  segs.forEach((s, i) => {
+    const p = uploadProblem(s, { dir: buf == null || i < segs.length - 1, size: i === segs.length - 1 ? buf?.length ?? 0 : 0 });
+    // the dialog has already explained the reason for each item; here — only a refusal of a bypassing request
+    if (p) throw new HubError(p.msg === 'Larger than 15 MB' ? 413 : 400, 'This cannot be transferred to the project: {path}', undefined, { path: rel });
+  });
+  if (buf == null) {
+    if (fs.existsSync(abs) && !fs.statSync(abs).isDirectory()) throw new HubError(409, 'A file with this name already exists: {path}', undefined, { path: rel });
+    fs.mkdirSync(abs, { recursive: true });
+    return { path: rel, dir: true };
+  }
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  try { fs.writeFileSync(abs, buf, { flag: 'wx' }); } catch (e) {
+    if (e.code === 'EEXIST') throw new HubError(409, 'Already in the project: {path}', undefined, { path: rel });
+    throw e;
+  }
+  return { path: rel, size: buf.length };
+}
+/** Which of the paths already exist in the project — the transfer dialog marks such files. */
+export function existing(root, paths) {
+  return (Array.isArray(paths) ? paths : []).filter((p) => { try { return fs.existsSync(resolveIn(root, String(p))); } catch { return false; } });
+}
+
 // ---------- creation ----------
 function takenIn(dirAbs) {
   const stems = new Set(fs.readdirSync(dirAbs).map((n) => stem(n).toLowerCase()));
@@ -216,7 +251,7 @@ export function suggestSlug(root, dirRel, title) {
   return uniqueSlug(slugify(title), takenIn(dirOf(root, dirRel)));
 }
 /** New file or folder: the title goes to the manifest, the name on disk is the slug. */
-export function create(root, dirRel, { title, kind, slug }) {
+export function create(root, dirRel, { title, kind, slug, format }) {
   title = String(title ?? '').trim();
   if (!title) throw bad('Enter a title.');
   if (kind !== 'file' && kind !== 'dir') throw bad('Unknown item kind.');
@@ -226,11 +261,12 @@ export function create(root, dirRel, { title, kind, slug }) {
     if (!isSlug(slug)) throw bad('Slug: only lowercase Latin letters, digits and "_".');
     if (taken(slug)) throw new HubError(409, 'The name "{name}" is already taken in this folder.', undefined, { name: slug });
   } else slug = uniqueSlug(slugify(title), taken);
-  const name = kind === 'file' ? `${slug}.md` : slug;
+  const json = kind === 'file' && format === 'json'; // a data file (task 29) — created as an empty object
+  const name = kind === 'file' ? `${slug}${json ? '.json' : '.md'}` : slug;
   const abs = path.join(dirAbs, name);
   const man = readManifest(dirAbs);
   if (kind === 'file') {
-    fs.writeFileSync(abs, '', { flag: 'wx' });
+    fs.writeFileSync(abs, json ? '{}\n' : '', { flag: 'wx' });
     man.titles[name] = title;
   } else {
     fs.mkdirSync(abs);
@@ -301,7 +337,7 @@ export function move(root, from, toDir, { slug, order } = {}) {
   let name = oldName;
   if (slug != null && slug !== stem(oldName)) {
     if (!isSlug(slug)) throw bad('Slug: only lowercase Latin letters, digits and "_".');
-    name = isDir ? slug : `${slug}.md`;
+    name = isDir ? slug : `${slug}${extOf(oldName)}`;
   }
   const to = toDir ? `${toDir}/${name}` : name;
   const sameDir = dirname(from) === toDir;

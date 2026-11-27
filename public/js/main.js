@@ -4,10 +4,12 @@ import { api } from './api.js';
 import { formDialog, confirmDialog, pickFile, linkDialog } from './dialogs.js';
 import { createTree, isImage } from './tree.js';
 import { createImageTab } from './imgview.js';
+import { createJsonTab } from './jsonview.js';
+import { itemsFromDrop, itemsFromFiles, transferDialog } from './transfer.js';
 import { createFindPanel } from './findpanel.js';
 import { locate } from './shared/search.js';
 import { createProjectMenu } from './projectmenu.js';
-import { loadEditor } from './editor.js';
+import { loadEditor, loadJsonText } from './editor.js';
 import { buildToolbar } from './toolbar.js';
 import { openSettings, applySettings, prefs, setPref, useOwnSpell } from './settings.js';
 import { slugify, isSlug } from './shared/slug.js';
@@ -23,6 +25,7 @@ const SAVE_DELAY = 1200, POLL_MS = 4000;
 const CONFIG = await api.config().catch(() => ({})); // pickFolder — the MDhub window for Windows: folder picked with the system dialog
 const S = { projects: [], project: null, rev: '', tabs: [], active: null };
 const { createEditor, kind: editorKind } = await loadEditor();
+const { createJsonText } = await loadJsonText(); // JSON tab text: CodeMirror with JSON or a plain field
 // markup marks: always hidden (default) or the source text shown — the «Разметка» (Markdown) mode
 let hideMarks = localStorage.getItem('mdhub:marks') !== 'shown';
 // our own spell check — Windows dictionaries (MDhub on PC: the server calls MDhub.exe --spell); otherwise — the browser
@@ -36,11 +39,17 @@ const tree = createTree($('#tree'), {
   menu: nodeMenu,
   move: moveNode,
   key: (node, what) => (what === 'rename' ? renameTitle(node) : removeNode(node)),
+  // files and folders from Explorer: the entries are taken right away, the browser empties dataTransfer after the drop
+  dropFiles: (dir, dt) => transferInto(dir, itemsFromDrop(dt)),
 });
 const tab = (path = S.active) => S.tabs.find((x) => x.path === path);
 const isImgTab = (x) => x?.ed.kind === 'image';
-/** The active tab if it is a document (not an image): links, tables and the table of contents are inserted into it. */
-const docTab = () => { const x = tab(); return x && !isImgTab(x) ? x : null; };
+const isJsonTab = (x) => x?.ed.kind === 'json';
+const isDocTab = (x) => !!x && !isImgTab(x) && !isJsonTab(x);
+const isJson = (path) => /\.json$/i.test(path);
+/** The active tab if it is a Markdown document (not an image or JSON): links, tables and the table of contents go into it. */
+const docTab = () => { const x = tab(); return isDocTab(x) ? x : null; };
+const tabIcon = (path) => (isImage(path) ? 'img' : isJson(path) ? 'json' : 'md');
 const projectTitle = () => S.projects.find((p) => p.id === S.project)?.title ?? '';
 const fail = (e) => toast(e.message, true);
 // demo: everything except text editing is unavailable — a hint instead of a dialog that would save nothing
@@ -164,7 +173,7 @@ function saveSession() {
 function renderTabs() {
   $('#tabs').replaceChildren(...S.tabs.map((x) => {
     const el = h('div', { class: `tab${x.path === S.active ? ' active' : ''}${x.dirty ? ' dirty' : ''}${x.gone ? ' gone' : ''}`, 'data-tip': x.path, onclick: () => activate(x.path) },
-      h('span', { class: `ico ${isImgTab(x) ? 'img' : 'md'}` }), h('span', { class: 't', text: x.title }), h('span', { class: 'dot' }),
+      h('span', { class: `ico ${tabIcon(x.path)}` }), h('span', { class: 't', text: x.title }), h('span', { class: 'dot' }),
       h('span', { class: 'x', text: '×', onclick: (e) => { e.stopPropagation(); closeTab(x.path); } }));
     el.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); closeTab(x.path); } };
     return el;
@@ -175,7 +184,7 @@ function renderTabs() {
   for (const x of S.tabs) x.ed.el.hidden = x.path !== S.active;
   tab()?.ed.shown();
   $('#empty').hidden = !!S.active;
-  $('#toolbar').hidden = !S.active || isImgTab(tab()); // an image tab has its own toolbar
+  $('#toolbar').hidden = !S.active || !isDocTab(tab()); // image and JSON tabs have their own toolbars
   tree.setTabs(S.tabs.map((x) => x.path), S.active, S.tabs.filter((x) => x.dirty).map((x) => x.path));
   renderNotice(); renderStatus(); saveSession();
 }
@@ -193,18 +202,33 @@ function swipe(el, fn) {
 }
 function activate(path, focus = true) {
   S.active = path;
-  if (tab(path) && !isImgTab(tab(path))) S.lastDoc = path; // target for «Вставить в документ» (Insert into document) from an image tab
+  if (isDocTab(tab(path))) S.lastDoc = path; // target for «Вставить в документ» (Insert into document) from an image tab
   renderTabs();
   if (focus && !narrow()) tab()?.ed.focus();
 }
 async function openFile(path, show = true) {
   if (tab(path)) { if (show) { activate(path); if (narrow()) showTree(false); } return; }
   if (isImage(path)) return openImage(path, show);
+  if (isJson(path)) return openJson(path, show);
   let doc;
   try { doc = await api.file(S.project, path); } catch (e) { fail(e); return; }
   const d = { path, title: tree.node(path)?.title ?? stem(basename(path)), hash: doc.hash, eol: doc.eol, saved: doc.content, dirty: false, gone: false, conflict: false, saving: null, timer: 0 };
   d.ed = createEditor(doc.content, { change: () => onChange(d), caret: renderStatus, linkFile, hideMarks: () => hideMarks, spell: OWN_SPELL ? (words) => api.spell(words) : null, openLink: (url) => openLink(d, url), imageUrl: (src) => imageUrl(d, src), pasteImages: (files, block) => insertImages(d, files, block),
     imageCaption, replaceImage: () => replaceImage(d), openImage: openImageUrl });
+  d.ed.el.hidden = true;
+  $('#editors').append(d.ed.el);
+  S.tabs.push(d);
+  if (show) { activate(path); if (narrow()) showTree(false); } else renderTabs();
+}
+/** JSON — a tab with tree, table and text views (jsonview.js); saving and edits on disk — as for documents. */
+async function openJson(path, show = true) {
+  let doc;
+  try { doc = await api.file(S.project, path); } catch (e) { fail(e); return; }
+  const d = { path, title: tree.node(path)?.title ?? stem(basename(path)), hash: doc.hash, eol: doc.eol, saved: doc.content, dirty: false, gone: false, conflict: false, saving: null, timer: 0 };
+  d.ed = createJsonTab(doc.content, createJsonText, {
+    change: () => onChange(d), status: () => { if (tab() === d) renderStatus(); }, copy,
+    get viewKey() { return `mdhub:jsonview:${S.project}:${d.path}`; },
+  });
   d.ed.el.hidden = true;
   $('#editors').append(d.ed.el);
   S.tabs.push(d);
@@ -231,7 +255,7 @@ async function openImage(path, show = true) {
 function insertImageLink(img) {
   // the document visited last; after a reload — the last opened one among the tabs
   // (tab() without a path would return the active tab — the image itself)
-  const d = (S.lastDoc && tab(S.lastDoc)) || S.tabs.filter((x) => !isImgTab(x)).pop();
+  const d = (S.lastDoc && tab(S.lastDoc)) || S.tabs.filter(isDocTab).pop();
   if (!d) return toast(t('Open the document to insert the image into, then come back to this tab.'), true);
   d.ed.cmd('block', `![${basename(img.path).replace(/\.[^.]+$/, '').replace(/[[\]\\|]+/g, ' ')}](${linkTo(d.path, img.path)})`);
   activate(d.path);
@@ -320,7 +344,7 @@ function crumbs(path) {
   parts.forEach((p, i) => {
     const full = parts.slice(0, i + 1).join('/');
     if (i) out.push(h('span', { class: 'crumb-sep', text: '›' }));
-    if (i === parts.length - 1) out.push(h('span', { class: `ico ${isImage(p) ? 'img' : 'md'}` }));
+    if (i === parts.length - 1) out.push(h('span', { class: `ico ${tabIcon(p)}` }));
     out.push(h('span', { class: 'crumb', text: tree.node(full)?.title || p }));
   });
   return h('span', { class: 'path', 'data-tip': path }, ...out);
@@ -330,13 +354,14 @@ function renderStatus() {
   cr.hidden = !x;
   if (!x) { cr.replaceChildren(); el.replaceChildren(...statusExtra(), h('span', { text: S.project ? tn(tree.files().length, '{n} file', '{n} files') : '' })); return; }
   const img = isImgTab(x), c = x.ed.caretInfo;
-  if (!img) toolbar.update(c);
+  if (isDocTab(x)) toolbar.update(c);
   if (cr.firstChild?.dataset.tip !== x.path || cr.dataset.rev !== S.rev) {
     cr.dataset.rev = S.rev;
     // next to the path — copy the file address from the project root (like «Скопировать путь» (Copy path) in the tree menu)
     const path = x.path, btn = h('button', { class: 'tb icon crumb-copy', 'data-tip': t('Copy the file address from the project root'), 'aria-label': t('Copy the file address'), onclick: () => copy(path) }, h('span', { class: 'ico copy' }));
     cr.replaceChildren(crumbs(path), btn);
   }
+  if (isJsonTab(x)) return el.replaceChildren(...statusExtra(x), ...x.ed.statusParts.map((p) => h('span', { class: p.err ? 'st-err' : '', text: p.text })), h('span', { text: t('{n} chars', { n: x.ed.value.length }) }), h('span', { text: x.eol }));
   if (img) return el.replaceChildren(...statusExtra(x), h('span', { text: x.ed.info }), h('span', { text: basename(x.path).split('.').pop().toUpperCase() }));
   el.replaceChildren(...statusExtra(x), h('span', { text: c.cell ? t('Ln {line}, cell {cell}, col {col}', { line: c.line, cell: c.cell.c + 1, col: c.col }) : t('Ln {line}, col {col}', { line: c.line, col: c.col }) }), h('span', { text: t('{n} chars', { n: x.ed.value.length }) }), h('span', { text: x.eol }));
 }
@@ -378,17 +403,19 @@ async function newItem(kind, dir = tree.currentDir()) {
   const v = await formDialog({
     title: what, okLabel: t('Create'),
     fields: [{ name: 'title', label: t('Title'), placeholder: kind === 'file' ? t('Core loop') : t('Game design') },
-      { name: 'slug', label: t('Name on disk (slug)'), hint: '' }],
+      // a file is a Markdown document or JSON data (task 29)
+      kind === 'file' ? { name: 'format', label: t('Kind'), value: 'md', options: [{ value: 'md', label: t('Document (.md)') }, { value: 'json', label: t('Data (.json)') }] } : null,
+      { name: 'slug', label: t('Name on disk (slug)'), hint: '' }].filter(Boolean),
     onInput: (vals, inputs, changed, hints) => {
       if (changed === 'slug') touched = inputs.slug.value !== '';
       if (!touched) inputs.slug.value = vals.title ? slugify(vals.title) : '';
       const s = inputs.slug.value.trim();
-      hints.slug.textContent = s ? `${dir ? dir + '/' : ''}${s}${kind === 'file' ? '.md' : ''}` : t('Filled in with a transliteration of the title. A taken name gets a number.');
+      hints.slug.textContent = s ? `${dir ? dir + '/' : ''}${s}${kind === 'file' ? (vals.format === 'json' ? '.json' : '.md') : ''}` : t('Filled in with a transliteration of the title. A taken name gets a number.');
     },
     submit: async (vals) => {
       if (!vals.title) throw new Error(t('Enter a title.'));
       if (touched && !isSlug(vals.slug)) throw new Error(t('Slug: lowercase Latin letters, digits and "_" only.'));
-      return api.create(S.project, dir, vals.title, kind, touched ? vals.slug : undefined);
+      return api.create(S.project, dir, vals.title, kind, touched ? vals.slug : undefined, vals.format);
     },
   });
   if (!v) return;
@@ -513,6 +540,8 @@ function nodeMenu(node, x, y) {
   }
   if (node?.type === 'file') items.push({ label: t('Open'), run: () => openFile(node.path) }, '-');
   items.push({ label: t('New file…'), run: () => newItem('file', dir) }, { label: t('New folder…'), run: () => newItem('dir', dir) });
+  items.push({ label: t('Upload files…'), run: () => pickUpload(dir, false) });
+  if (FOLDER_PICK) items.push({ label: t('Upload a folder…'), run: () => pickUpload(dir, true) });
   if (node) {
     items.push('-', { label: t('Title…'), run: () => renameTitle(node) }, { label: t('Name on disk (slug)…'), run: () => changeSlug(node) });
     if (node.type === 'dir') items.push({ label: t('Insert table of contents into document'), run: () => insertToc(node) });
@@ -588,6 +617,51 @@ function imageUrl(d, src) {
   const target = normalize(dirname(d.path) ? `${dirname(d.path)}/${rel}` : rel);
   return `/files/${encodeURIComponent(S.project)}/${target.split('/').map(encodeURIComponent).join('/')}`;
 }
+// ---------- transfer of files and folders into the project (task 31; transfer.js) ----------
+const uploadInput = h('input', { type: 'file', multiple: true, hidden: true });
+document.body.append(uploadInput);
+// picking a whole folder — where the browser can (on phones usually not)
+const FOLDER_PICK = 'webkitdirectory' in uploadInput && !tree.touch;
+function pickUpload(dir, folder) {
+  uploadInput.webkitdirectory = folder;
+  uploadInput.onchange = () => { const files = [...uploadInput.files]; uploadInput.value = ''; if (files.length) transferInto(dir, Promise.resolve(itemsFromFiles(files))); };
+  uploadInput.click();
+}
+/** The list of what is transferred into folder dir → the dialog → transfer one by one with progress in the status bar. */
+async function transferInto(dir, itemsPromise) {
+  const project = S.project;
+  if (!project) return;
+  let items;
+  try { items = await itemsPromise; } catch (e) { return fail(e); }
+  if (!items.length) return;
+  const ops = await transferDialog({ target: dir, targetTitle: dir ? tree.node(dir)?.title ?? basename(dir) : projectTitle(), items, existing: (paths) => api.uploadExisting(project, paths).then((r) => r.paths) });
+  if (!ops?.length || project !== S.project) return;
+  const errors = [];
+  let done = 0;
+  for (const [i, op] of ops.entries()) {
+    setBusy(t('Transferring: {i} of {n}', { i: i + 1, n: ops.length }));
+    try {
+      if (op.dir) await api.upload(project, op.path, null, true);
+      else { await api.upload(project, op.path, await toBase64(op.file)); done++; }
+    } catch (e) { errors.push(e.message); }
+  }
+  setBusy('');
+  await refreshTree();
+  const first = ops[0].path.split('/').slice(0, dir ? dir.split('/').length + 1 : 1).join('/');
+  if (tree.node(first)) tree.reveal(first);
+  if (errors.length) toast(t('Not transferred: {n}. {first}', { n: errors.length, first: errors[0] }), true);
+  // files MDhub doesn't open are visible only in «Показывать все файлы» (Show all files)
+  const hidden = !showAll && ops.some((op) => !op.dir && !/\.(md|json)$/i.test(op.path));
+  toast(tn(done, 'Transferred {n} file', 'Transferred {n} files') + (hidden ? ` · ${t('some are visible only with «Show all files»')}` : ''));
+}
+// Ctrl+V in the tree: files copied in Explorer go into the selected folder
+document.addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (!files.length || !$('#tree').contains(document.activeElement)) return;
+  e.preventDefault();
+  transferInto(tree.currentDir(), Promise.resolve(itemsFromFiles(files)));
+});
+
 // ---------- inserting images: via button from a file and from the clipboard ----------
 const IMAGE_MAX = 15 * 1024 * 1024;
 const toBase64 = (file) => new Promise((resolve, reject) => {
@@ -768,7 +842,7 @@ addEventListener('keydown', (e) => { if (e.altKey && (e.key.toLowerCase() === 'w
 for (const type of ['dragover', 'drop']) addEventListener(type, (e) => {
   if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
   e.preventDefault();
-  if (type === 'dragover') e.dataTransfer.dropEffect = e.target.closest?.('.ed') ? 'copy' : 'none';
+  if (type === 'dragover') e.dataTransfer.dropEffect = e.target.closest?.('.ed, #tree') ? 'copy' : 'none';
 });
 addEventListener('focus', poll);
 document.addEventListener('visibilitychange', () => (document.hidden ? flushAll() : poll()));

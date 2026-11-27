@@ -186,6 +186,9 @@ const routes = {
   // image into the img folder next to the document; data — file contents in base64
   'POST /api/image': touched((q, b) => store.saveImage(projectRoot(b.project), b.doc, b.name, Buffer.from(String(b.data ?? ''), 'base64'))),
   // image tab, «Заменить» ("Replace"): different contents under the same name
+  // transfer of files and folders (task 31): one item per request, names as they are; data — base64, no data — a folder
+  'POST /api/upload': touched((q, b) => store.upload(projectRoot(b.project), b.path, b.dir ? null : Buffer.from(String(b.data ?? ''), 'base64'))),
+  'POST /api/upload/existing': (q, b) => ({ paths: store.existing(projectRoot(b.project), b.paths) }),
   'POST /api/image/replace': touched((q, b) => store.replaceImage(projectRoot(b.project), b.path, Buffer.from(String(b.data ?? ''), 'base64'))),
   'POST /api/server/stop': () => { setTimeout(() => process.exit(0), 100); return {}; },
 };

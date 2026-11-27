@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DIRECT = ['@codemirror/state', '@codemirror/view', '@codemirror/commands', '@codemirror/language', '@codemirror/lang-markdown', '@codemirror/search', '@lezer/highlight'];
+const DIRECT = ['@codemirror/state', '@codemirror/view', '@codemirror/commands', '@codemirror/language', '@codemirror/lang-markdown', '@codemirror/lang-json', '@codemirror/search', '@lezer/highlight'];
 const days = Number(process.argv[process.argv.indexOf('--days') + 1]) || 14;
 const cutoff = new Date(Date.now() - days * 864e5);
 

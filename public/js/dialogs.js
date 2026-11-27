@@ -26,8 +26,11 @@ export function formDialog({ title, fields, okLabel = t('Done'), onInput, submit
     const err = h('div', { class: 'err' });
     const values = () => Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]));
     const body = h('div', { class: 'body' }, fields.map((f) => {
-      inputs[f.name] = h('input', { type: f.type || 'text', value: f.value ?? '', placeholder: f.placeholder, spellcheck: 'false', autocomplete: 'off',
-        oninput: () => { err.textContent = ''; onInput?.(values(), inputs, f.name, hints); } });
+      const oninput = () => { err.textContent = ''; onInput?.(values(), inputs, f.name, hints); };
+      // options: [{ value, label }] — a drop-down list instead of a text field
+      inputs[f.name] = f.options
+        ? h('select', { onchange: oninput }, f.options.map((o) => h('option', { value: o.value, text: o.label, selected: o.value === f.value ? '' : null })))
+        : h('input', { type: f.type || 'text', value: f.value ?? '', placeholder: f.placeholder, spellcheck: 'false', autocomplete: 'off', oninput });
       hints[f.name] = h('div', { class: 'hint', text: f.hint ?? '' });
       return h('label', {}, f.label, inputs[f.name], hints[f.name]);
     }), err);
@@ -42,7 +45,7 @@ export function formDialog({ title, fields, okLabel = t('Done'), onInput, submit
     };
     onInput?.(values(), inputs, null, hints);
     const first = inputs[focus] ?? Object.values(inputs)[0]; // focus — name of the field to start with
-    first?.focus(); first?.select();
+    first?.focus(); first?.select?.();
   });
 }
 

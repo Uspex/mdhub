@@ -101,4 +101,15 @@ export default {
   'Errors: {errors} (distinct words: {words}). Right-click an underlined word for suggestions': 'Ошибок: {errors} (разных слов: {words}). Правый щелчок по подчёркнутому слову — варианты',
   'No errors found': 'Ошибок не найдено',
   'The match is no longer in the file — search again.': 'Совпадения в файле уже нет — повторите поиск.',
+  // JSON (task 29)
+  'Kind': 'Вид',
+  'Document (.md)': 'Документ (.md)',
+  'Data (.json)': 'Данные (.json)',
+  // transfer of files and folders (task 31)
+  'Upload files…': 'Загрузить файлы…',
+  'Upload a folder…': 'Загрузить папку…',
+  'Transferring: {i} of {n}': 'Перенос: {i} из {n}',
+  'Not transferred: {n}. {first}': 'Не перенесено: {n}. {first}',
+  'some are visible only with «Show all files»': 'часть видна только в режиме «Показывать все файлы»',
+  'Transferred {n} files': ['Перенесён {n} файл', 'Перенесено {n} файла', 'Перенесено {n} файлов'],
 };
