@@ -2,6 +2,7 @@
 // Applied immediately: CSS variables on <html> and the `mdhub:settings` event, on which editors update the check.
 import { h } from './dom.js';
 import { openOverlay } from './dialogs.js';
+import { UPLOAD_EXT } from './shared/upload.js';
 import { t, langSetting, setLang, LANGS, LANG_NAMES } from './i18n.js';
 
 const KEY = 'mdhub:settings';
@@ -91,7 +92,10 @@ export function openSettings(win) {
       win ? row(t('Dictionary languages'), h('div', {}, langsBox, langsNote)) : null,
       h('div', { class: 'set-group', text: t('Editor') }),
       row(t('Text size'), select(FONTS.map((f) => [f, `${f} px`]), prefs.font, (v) => change('font', Number(v)))),
-      row(t('Text width'), select(WIDTHS.map(([v, name]) => [v, t(name)]), prefs.width, (v) => change('width', v)))),
+      row(t('Text width'), select(WIDTHS.map(([v, name]) => [v, t(name)]), prefs.width, (v) => change('width', v))),
+      // what can be in a project and be transferred into it (shared/upload.js)
+      h('div', { class: 'set-group', text: t('Supported files') }),
+      h('div', { class: 'set-exts' }, UPLOAD_EXT.map((x) => h('span', { class: 'set-ext', text: `.${x}` })))),
     h('div', { class: 'btns' }, h('button', { class: 'tb accent', text: t('Done'), onclick: () => close() })));
   const close = openOverlay(dialog, () => removeEventListener('mdhub:settings', sync));
   dialog.querySelector('input, select')?.focus();

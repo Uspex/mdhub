@@ -200,4 +200,5 @@ export default {
   'Move up (Alt+↑)': 'Выше (Alt+↑)',
   'Move down (Alt+↓)': 'Ниже (Alt+↓)',
   'No matches': 'Нет совпадений',
+  'Supported files': 'Поддерживаемые файлы',
 };

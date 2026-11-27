@@ -478,6 +478,8 @@ s.tglyph { text-decoration-thickness: 1.5px; }
 .dialog .del-list .more { list-style: none; margin-left: -18px; color: var(--text-faint); }
 /* the «Настройки» (settings) dialog (settings.js) */
 .dialog.settings { width: min(520px, 100%); }
+.set-exts { display: flex; flex-wrap: wrap; gap: 6px; }
+.set-ext { padding: 3px 8px; border-radius: 6px; background: var(--bg3); color: var(--text); font-family: Consolas, "Cascadia Mono", monospace; font-size: 12.5px; }
 /* transfer of files and folders (transfer.js, task 31) */
 #tree.drop-root { background: var(--accent-bg); outline: 1px dashed var(--accent-dim); outline-offset: -4px; }
 .dialog.tr-dialog { width: min(640px, 100%); }
