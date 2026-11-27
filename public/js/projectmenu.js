@@ -53,10 +53,13 @@ export function createProjectMenu(btn, cb) {
     editing = edit;
     const list = cb.projects();
     el = h('div', { class: `pmenu${editing ? ' editing' : ''}` },
-      item('', 'dir', t('Open…'), () => { close(); cb.open(); }),
+      // on a server there is no folder to open — a new project is created in the server's projects folder
+      cb.server ? item('', 'dir-plus', t('New project…'), () => { close(); cb.open(); })
+        : item('', 'dir', t('Open…'), () => { close(); cb.open(); }),
       h('div', { class: 'sep' }),
       h('div', { class: 'pm-head', text: t('Projects') }),
-      list.length ? h('div', { class: 'pm-list' }, list.map(row)) : h('div', { class: 'pm-empty', text: t('The list is empty — add a folder with «Open…».') }),
+      list.length ? h('div', { class: 'pm-list' }, list.map(row))
+        : h('div', { class: 'pm-empty', text: cb.server ? t('The list is empty — create a project with «New project…».') : t('The list is empty — add a folder with «Open…».') }),
       h('div', { class: 'sep' }),
       editing ? item('pm-edit', 'check', t('Done'), () => show(false))
         : item('pm-edit', 'edit', t('Edit projects'), () => show(true)),

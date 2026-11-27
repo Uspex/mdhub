@@ -103,6 +103,8 @@ export default {
   'Open…': 'Открыть…',
   'Projects': 'Проекты',
   'The list is empty — add a folder with «Open…».': 'Список пуст — подключите папку через «Открыть…».',
+  'The list is empty — create a project with «New project…».': 'Список пуст — создайте проект через «Новый проект…».',
+  'New project…': 'Новый проект…',
   'Edit projects': 'Редактировать проекты',
   '{path} — open the project list': '{path} — открыть список проектов',
 };

@@ -81,6 +81,9 @@ export function loadSettings(argv = process.argv) {
     hosts: list(env.MDHUB_HOSTS).length ? list(env.MDHUB_HOSTS) : [`127.0.0.1:${port}`, `localhost:${port}`],
     data,
     registry: env.MDHUB_REGISTRY ? abs(env.MDHUB_REGISTRY) : path.join(data, 'projects.json'),
+    // server: new projects from the browser are created here, one folder per project (the browser sends only its slug);
+    // by default — projects next to .env (on the VPS: <site>/projects)
+    projectsDir: abs(env.MDHUB_PROJECTS_DIR || 'projects'),
     password: env.MDHUB_PASSWORD || '',
     cookieSecure: env.MDHUB_COOKIE_SECURE ? env.MDHUB_COOKIE_SECURE !== '0' : mode === 'server',
     trustProxy: env.MDHUB_TRUST_PROXY === '1',

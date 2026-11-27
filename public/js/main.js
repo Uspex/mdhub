@@ -58,7 +58,9 @@ async function loadProject(id) {
   S.tabs = []; S.active = null; S.project = id; S.rev = '';
   projectMenu.render();
   document.title = id ? `${projectTitle()} — MDhub` : 'MDhub';
-  if (!id) { tree.set(null, ''); $('#tree').replaceChildren(h('div', { class: 'tree-empty', text: t('No projects. Open the project list at the top left and choose "Open…".') })); renderTabs(); return; }
+  if (!id) { tree.set(null, ''); $('#tree').replaceChildren(h('div', { class: 'tree-empty', text: CONFIG.mode === 'server'
+    ? t('No projects. Open the project list at the top left and choose "New project…".')
+    : t('No projects. Open the project list at the top left and choose "Open…".') })); renderTabs(); return; }
   localStorage.setItem('mdhub:project', id);
   // saved tabs are read before the first render: it overwrites them with the current (empty) set
   let session = {};
@@ -85,6 +87,7 @@ async function refreshTree() {
   return true;
 }
 async function newProject() {
+  if (CONFIG.mode === 'server') return newServerProject();
   // locally on Windows the folder comes from the system dialog (MDhub.exe), then the same dialog with path and title filled
   let picked = null;
   if (CONFIG.pickFolder) {
@@ -108,6 +111,27 @@ async function newProject() {
     await loadProjects(p.id);
   } catch (e) { fail(e); }
 }
+// on a server (phone, web) a project is a folder in the server's projects folder: title + slug, as with folders in the tree
+async function newServerProject() {
+  let touched = false;
+  const p = await formDialog({
+    title: t('New project'), okLabel: t('Create'),
+    fields: [{ name: 'title', label: t('Title'), placeholder: t('My notes') },
+      { name: 'slug', label: t('Name on disk (slug)'), hint: '' }],
+    onInput: (vals, inputs, changed, hints) => {
+      if (changed === 'slug') touched = inputs.slug.value !== '';
+      if (!touched) inputs.slug.value = vals.title ? slugify(vals.title) : '';
+      const s = inputs.slug.value.trim();
+      hints.slug.textContent = s ? `projects/${s}` : t('Filled in with a transliteration of the title. A taken name gets a number.');
+    },
+    submit: async (vals) => {
+      if (!vals.title) throw new Error(t('Enter a title.'));
+      if (touched && !isSlug(vals.slug)) throw new Error(t('Slug: lowercase Latin letters, digits and "_" only.'));
+      return api.addProject({ title: vals.title, slug: touched ? vals.slug : undefined });
+    },
+  });
+  if (p) { try { await loadProjects(p.id); } catch (e) { fail(e); } }
+}
 async function renameProject(p) {
   const v = await formDialog({ title: t('Project title'), fields: [{ name: 'title', label: t('Title'), value: p.title }] });
   if (v?.title) { try { await api.renameProject(p.id, v.title); await loadProjects(S.project); } catch (ex) { fail(ex); } }
@@ -123,7 +147,7 @@ async function removeProject(p) {
 }
 const projectMenu = createProjectMenu($('#btn-projects'), {
   projects: () => S.projects, current: () => S.project,
-  select: (id) => loadProject(id).catch(fail), open: newProject,
+  select: (id) => loadProject(id).catch(fail), open: newProject, server: CONFIG.mode === 'server',
   rename: renameProject, remove: removeProject, copy: (p) => copy(p.root),
   version: () => versionLabel,
 });

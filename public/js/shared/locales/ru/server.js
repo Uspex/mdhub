@@ -39,6 +39,7 @@ export default {
   'Enter the full path to the folder, for example D:\\Docs\\MyProject.': 'Укажите полный путь к папке, например D:\\Docs\\MyProject.',
   'This is a file, not a folder.': 'Это файл, а не папка.',
   'This folder is already connected.': 'Эта папка уже подключена.',
+  'The folder {slug} is already a project.': 'Папка {slug} уже подключена как проект.',
   'Updating from git is only for MDhub on a server.': 'Обновление из git — только у MDhub на сервере.',
   'The request is too large.': 'Слишком большой запрос.',
   'Invalid JSON.': 'Некорректный JSON.',

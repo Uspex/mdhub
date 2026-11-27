@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import * as store from './store.mjs';
 import { HubError } from './store.mjs';
-import { slugify, uniqueSlug } from '../public/js/shared/slug.js';
+import { slugify, uniqueSlug, isSlug } from '../public/js/shared/slug.js';
 import { loadSettings, setEnvValue, HOME } from './env.mjs';
 import { LANGS } from '../public/js/shared/i18n.js';
 import { createAuth } from './auth.mjs';
@@ -56,6 +56,30 @@ function projectRoot(id) {
     throw new HubError(404, 'The project folder is unavailable: {path}', undefined, { path: p.root });
   }
   return p.root;
+}
+/**
+ * Server: a new project from the browser (phone, web) — a folder in the projects folder (MDHUB_PROJECTS_DIR). The browser
+ * sends a title and, if the owner edited it, a slug — never a path. Without a slug it comes from the title, and a taken
+ * one gets a number; a given slug of an existing folder that is not a project yet connects that folder.
+ */
+function addServerProject({ title, slug }) {
+  title = String(title ?? '').trim();
+  slug = String(slug ?? '').trim();
+  if (!title) throw new HubError(400, 'Enter a project name.');
+  const dir = settings.projectsDir;
+  const projects = loadProjects();
+  const connected = (s) => projects.some((p) => path.resolve(p.root).toLowerCase() === path.join(dir, s).toLowerCase());
+  if (slug) {
+    if (!isSlug(slug)) throw new HubError(400, 'Slug: lowercase Latin letters, digits and "_" only.');
+    if (connected(slug)) throw new HubError(409, 'The folder {slug} is already a project.', undefined, { slug });
+  } else slug = uniqueSlug(slugify(title), (s) => connected(s) || fs.existsSync(path.join(dir, s)));
+  const root = path.join(dir, slug);
+  if (fs.existsSync(root) && !fs.statSync(root).isDirectory()) throw new HubError(400, 'This is a file, not a folder.');
+  fs.mkdirSync(root, { recursive: true });
+  const id = uniqueSlug(slug, (s) => projects.some((p) => p.id === s));
+  projects.push({ id, title, root });
+  saveProjects(projects);
+  return { id, title, slug };
 }
 function addProject({ title, root, create }) {
   title = String(title ?? '').trim();
@@ -135,7 +159,8 @@ const routes = {
     const available = fs.existsSync(p.root);
     return SERVER ? { id: p.id, title: p.title, available } : { ...p, available };
   }) }),
-  'POST /api/projects': (q, b) => addProject(b),
+  // on a server a project folder is only a slug inside the projects folder; a full path comes only on a PC
+  'POST /api/projects': (q, b) => (SERVER ? addServerProject(b) : addProject(b)),
   'POST /api/projects/rename': (q, b) => {
     const projects = loadProjects();
     const p = projects.find((x) => x.id === b.id);

@@ -425,6 +425,7 @@ env_set "$ENV" MDHUB_HOSTS "$HOSTS"
 # MDhub no longer has a public domain (landing, demo) — remove the line left by older installations
 sed -i '/^[[:space:]]*MDHUB_PUBLIC_HOST[[:space:]]*=/d' "$ENV"
 env_set "$ENV" MDHUB_DATA data
+env_set "$ENV" MDHUB_PROJECTS_DIR projects
 env_set "$ENV" MDHUB_TRUST_PROXY 1
 env_set "$ENV" MDHUB_LANG "$SERVER_LANG"
 env_set "$ENV" MDHUB_UPDATE_BRANCH "$BRANCH"

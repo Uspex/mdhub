@@ -213,6 +213,31 @@ try {
   assert.equal(read(VPS, 'formatting_example.md'), OFFLINE); same();
   step('the server is unavailable — state "error", the edit waits; the server is back — the edit arrived');
 
+  // ---------- a new project from the browser / phone: only a title and a slug, the folder is in the projects folder ----------
+  const PROJ_DIR = path.join(VPS.dir, 'projects');
+  const evil = path.join(VPS.dir, 'evil');
+  let np = await req(VPS, 'POST', '/api/projects', { title: 'Мой проект', root: evil, create: true }); // i18n-ok — Cyrillic test data
+  assert.equal(np.status, 200, JSON.stringify(np.data));
+  assert.deepEqual(np.data, { id: 'moy_proekt', title: 'Мой проект', slug: 'moy_proekt' }); // i18n-ok — test data
+  assert.ok(fs.statSync(path.join(PROJ_DIR, 'moy_proekt')).isDirectory());
+  assert.ok(!fs.existsSync(evil), 'a path from the browser must be ignored');
+  np = await req(VPS, 'POST', '/api/projects', { title: 'Мой проект' }); // i18n-ok — test data
+  assert.equal(np.data.slug, 'moy_proekt_2');
+  fs.mkdirSync(path.join(PROJ_DIR, 'old_notes'));
+  fs.writeFileSync(path.join(PROJ_DIR, 'old_notes', 'a.md'), '# A\n');
+  np = await req(VPS, 'POST', '/api/projects', { title: 'Old notes', slug: 'old_notes' });
+  assert.equal(np.status, 200); assert.equal(np.data.slug, 'old_notes');
+  assert.equal(fs.readFileSync(path.join(PROJ_DIR, 'old_notes', 'a.md'), 'utf8'), '# A\n');
+  np = await req(VPS, 'POST', '/api/projects', { title: 'Again', slug: 'old_notes' });
+  assert.equal(np.status, 409); assert.equal(np.data.error, 'The folder old_notes is already a project.');
+  for (const slug of ['../x', 'Bad', 'a b', 'a/b']) assert.equal((await req(VPS, 'POST', '/api/projects', { title: 'X', slug })).status, 400, slug);
+  assert.equal((await req(VPS, 'POST', '/api/projects', { title: ' ' })).status, 400);
+  assert.deepEqual(fs.readdirSync(PROJ_DIR).sort(), ['moy_proekt', 'moy_proekt_2', 'old_notes']);
+  const listed = (await req(VPS, 'GET', '/api/projects')).data.projects.map((p) => p.id);
+  assert.ok(['moy_proekt', 'moy_proekt_2', 'old_notes'].every((id) => listed.includes(id)), listed.join());
+  assert.equal((await req(VPS, 'GET', '/api/tree?project=old_notes')).status, 200);
+  step('server: a new project is a folder <projects>/<slug>: the slug from the title (a taken one gets a number) or given; an existing folder is connected; a path from the browser is ignored, a bad slug — 400');
+
   // ---------- the session survives a restart, a password change resets it ----------
   assert.equal((await req(VPS, 'GET', '/api/projects')).status, 200);
   await stop(VPS);

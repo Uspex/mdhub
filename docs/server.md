@@ -145,8 +145,10 @@ Manual rollback: `supervisorctl stop mdhub && mv app app.bad && mv app.old app &
 
 See [sync.md](sync.md).
 
-**New project on the server:** in MDhub — project list → **Открыть…** (Open…), path `<site folder>/projects/<name>` in
-Latin letters; MDhub creates the folder.
+**New project on the server:** in MDhub (browser or phone) — project list → **New project…**, enter a title. The folder
+name on disk (slug) is filled in with a transliteration of the title and can be changed; MDhub creates
+`<site folder>/projects/<slug>` (the projects folder is `MDHUB_PROJECTS_DIR` in `.env`). A slug of an existing folder
+that is not in the list yet connects that folder — this is how a project removed from the list comes back.
 
 ## Backup
 

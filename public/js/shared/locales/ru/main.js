@@ -2,6 +2,8 @@
 export default {
   // projects
   'No projects. Open the project list at the top left and choose "Open…".': 'Проектов нет. Откройте список проектов слева вверху и выберите «Открыть…».',
+  'No projects. Open the project list at the top left and choose "New project…".': 'Проектов нет. Откройте список проектов слева вверху и выберите «Новый проект…».',
+  'New project': 'Новый проект',
   'This folder is already connected': 'Эта папка уже подключена',
   'Project': 'Проект',
   'Connect': 'Подключить',
