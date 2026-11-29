@@ -96,6 +96,12 @@ const frontmatter = {
     },
   }],
 };
+// ---------- an empty list item right under a text line ----------
+// By the markdown rules an empty item can't interrupt a paragraph, and a lone «-» under text underlines a heading: a list
+// started under a line of text turned that line into a heading until the item got text. Here an empty «-», «*», «+»,
+// «1.», «1)» ends the paragraph and starts the list at once (as a non-empty item does); the file text is not changed.
+const EMPTY_ITEM = /^(?:[-*+]|1[.)])[ \t]*$/;
+const emptyItem = { parseBlock: [{ name: 'EmptyListItem', endLeaf: (cx, line) => EMPTY_ITEM.test(line.text.slice(line.pos)) }] };
 // ---------- [[file|text]] links (left in documents from Obsidian): display and navigation ----------
 const WIKI = /^\[\[([^\]|\n]+)(?:\|([^\]\n]*))?\]\]/;
 const wikilink = {
@@ -871,7 +877,7 @@ export function createEditor(text, hooks) {
         history(), drawSelection(), dropCursor(), highlightActiveLine(), EditorView.lineWrapping, EditorState.tabSize.of(2), phrases,
         EditorView.contentAttributes.of(() => ({ spellcheck: spellAttr(), autocorrect: 'on', autocapitalize: 'sentences', lang: 'ru' })), // spelling — via browser dictionaries, on/off in settings
         placeholder(t('Empty document. Start typing — format text with the toolbar buttons.')),
-        markdown({ base: markdownLanguage, extensions: [frontmatter, wikilink] }),
+        markdown({ base: markdownLanguage, extensions: [frontmatter, wikilink, emptyItem] }),
         syntaxHighlighting(highlight), theme, search({ top: false }),
         marksOn.of(decorations(hooks.hideMarks(), hooks)),
         spellState, spellMarks,
