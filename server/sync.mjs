@@ -83,10 +83,16 @@ function trashFile(root, rel, tag, title) {
 }
 
 // ---------- server: API for devices ----------
-/** Handler for /sync/v1/*. deps: { projects(): [{id,title,root}], projectRoot(id) }. */
+/** Handler for /sync/v1/*. deps: { projects(): [{id,title,root}], projectRoot(id), create({title, slug}): {id,title} }. */
 export function createSyncServer(deps) {
   return {
     'GET /sync/v1/projects': () => ({ projects: deps.projects().map(({ id, title }) => ({ id, title })) }),
+    // a project published from a PC: a new folder in the projects folder (title, optional slug — never a path)
+    'POST /sync/v1/projects': (q, b) => {
+      if (!deps.create) throw new HubError(404, 'No such method.');
+      const { id, title } = deps.create({ title: b.title, slug: b.slug });
+      return { id, title };
+    },
     'GET /sync/v1/info': () => ({ name: 'mdhub', ...(deps.self?.() ?? {}) }),
     'GET /sync/v1/index': (q) => { const r = scanFiles(deps.projectRoot(q.project)); return { files: r.files, skipped: r.skipped }; },
     'GET /sync/v1/file': (q) => {
@@ -210,10 +216,10 @@ export function createSyncClient(settings, deps) {
   function loadState(id) { try { return JSON.parse(fs.readFileSync(stateFile(id), 'utf8')); } catch { return null; } }
   function saveState(id, st) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(stateFile(id), JSON.stringify(st, null, 1) + '\n'); }
 
-  async function call(method, route, body) {
+  async function call(method, route, body, extra = {}) {
     const res = await fetch(settings.syncUrl + route, {
       method,
-      headers: { Authorization: `Bearer ${settings.syncToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { Authorization: `Bearer ${settings.syncToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...extra },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(30000),
     });
@@ -429,6 +435,25 @@ export function createSyncClient(settings, deps) {
     try { const r = await call('GET', '/sync/v1/projects'); remoteList = r.projects ?? []; remoteAt = Date.now(); return r; }
     catch (e) { throw new HubError(502, 'Sync server: {error}', undefined, { error: tr(req, e.message, e.params) }); }
   }
+  /**
+   * A local project that is not on the server yet: the server creates a project (title, slug — optional) and the local
+   * one is linked to it; the first sync uploads the files (they exist on the PC only).
+   */
+  async function publish(id, title, slug, req) {
+    if (!enabled) throw new HubError(400, 'Sync is not configured: set MDHUB_SYNC_URL and MDHUB_SYNC_TOKEN in .env.');
+    let r;
+    // the server answers in the editor language: its error goes to the dialog as is
+    const lang = req?.headers?.['x-mdhub-lang'];
+    try { r = await call('POST', '/sync/v1/projects', { title, slug: slug || undefined }, lang ? { 'X-MDHub-Lang': String(lang) } : {}); }
+    catch (e) {
+      if (e.status === 404) throw new HubError(502, 'The server cannot create projects yet: update MDhub on the server.');
+      if (e.status === 409 || e.status === 400) throw new HubError(e.status, e.message, undefined, e.params);
+      throw new HubError(502, 'Sync server: {error}', undefined, { error: tr(req, e.message, e.params) });
+    }
+    remoteList = [...(remoteList ?? []).filter((x) => x.id !== r.id), { id: r.id, title: r.title }];
+    link(id, r.id);
+    return r;
+  }
   function link(id, remote) {
     deps.setRemote(id, remote || null);
     try { fs.rmSync(stateFile(id), { force: true }); } catch { /* no state */ }
@@ -525,5 +550,5 @@ export function createSyncClient(settings, deps) {
     st.conflicts = rel ? st.conflicts.filter((c) => c.path !== rel && c.copy !== rel) : [];
     saveState(id, st);
   }
-  return { enabled, start, run, soon, status, remotes, link, ignoreRemote: (id) => markRemotes('ignored', id), offeredRemotes: (ids) => markRemotes('offered', ids), dismiss, resolveDeletions, resolveConflict, preview };
+  return { enabled, start, run, soon, status, remotes, link, publish,ignoreRemote: (id) => markRemotes('ignored', id), offeredRemotes: (ids) => markRemotes('offered', ids), dismiss, resolveDeletions, resolveConflict, preview };
 }

@@ -50,6 +50,7 @@ const real = {
   syncStatus: () => call('GET', '/api/sync/status'),
   syncRemotes: () => call('GET', '/api/sync/remotes'),
   syncLink: (project, remote) => call('POST', '/api/sync/link', { project, remote }),
+  syncPublish: (project, title, slug) => call('POST', '/api/sync/publish', { project, title, slug }),
   syncAdopt: (remote, title, root) => call('POST', '/api/sync/adopt', { remote, title, root }),
   syncIgnore: (remote) => call('POST', '/api/sync/ignore', { remote }),
   syncOffered: (remotes) => call('POST', '/api/sync/offered', { remotes }),

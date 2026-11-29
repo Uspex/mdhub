@@ -62,6 +62,7 @@ export default {
   'The server responded with {status}': 'Сервер ответил {status}',
   'Sync is not configured: set MDHUB_SYNC_URL and MDHUB_SYNC_TOKEN in .env.': 'Синхронизация не настроена: задайте MDHUB_SYNC_URL и MDHUB_SYNC_TOKEN в .env.',
   'Sync server: {error}': 'Сервер синхронизации: {error}',
+  'The server cannot create projects yet: update MDhub on the server.': 'Сервер пока не умеет создавать проекты: обновите MDhub на сервере.',
 
   // desktop.mjs — MDhub window for Windows: files from Explorer, folder picker, spell check
   'No such file: {path}': 'Нет такого файла: {path}',

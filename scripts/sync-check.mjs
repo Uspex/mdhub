@@ -255,6 +255,30 @@ try {
   assert.deepEqual(ps.fresh.map((r) => r.id), ['moy_proekt']);
   step('a project created on the server is offered on the PC: "add" makes a local folder, links it and brings the files; "don\'t offer" hides it');
 
+  // ---------- a project created on the PC is published: the server makes a project, the first sync uploads the files ----------
+  const localDir = path.join(PC.dir, 'local', 'notes');
+  fs.mkdirSync(path.join(localDir, 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(localDir, 'a.md'), '# Local\n');
+  fs.writeFileSync(path.join(localDir, 'sub', 'b.md'), '# B\n');
+  const lp = await req(PC, 'POST', '/api/projects', { title: 'Local notes', root: localDir });
+  assert.equal(lp.status, 200, JSON.stringify(lp.data));
+  assert.equal((await req({ port: VPS.port }, 'POST', '/sync/v1/projects', { title: 'X' })).status, 401);
+  let pub = await req(PC, 'POST', '/api/sync/publish', { project: lp.data.id, title: 'Local notes', slug: 'old_notes' });
+  assert.equal(pub.status, 409, JSON.stringify(pub.data));
+  assert.ok(!(await req(PC, 'GET', '/api/sync/status')).data.projects[lp.data.id], 'a failed publish must not link the project');
+  assert.equal((await req(PC, 'POST', '/api/sync/publish', { project: lp.data.id, title: 'X', slug: 'Bad' })).status, 400);
+  pub = await req(PC, 'POST', '/api/sync/publish', { project: lp.data.id, title: 'Local notes' });
+  assert.equal(pub.status, 200, JSON.stringify(pub.data));
+  assert.deepEqual(pub.data.remote, { id: 'local_notes', title: 'Local notes' });
+  assert.equal(pub.data.projects[lp.data.id].remote, 'local_notes');
+  assert.ok(!pub.data.fresh.some((r) => r.id === 'local_notes'));
+  const pubDir = path.join(PROJ_DIR, 'local_notes');
+  for (let i = 0; i < 40 && !fs.existsSync(path.join(pubDir, 'sub', 'b.md')); i++) await sleep(150);
+  assert.equal(fs.readFileSync(path.join(pubDir, 'a.md'), 'utf8'), '# Local\n');
+  assert.equal(fs.readFileSync(path.join(pubDir, 'sub', 'b.md'), 'utf8'), '# B\n');
+  assert.equal((await req(PC, 'POST', '/api/sync/publish', { project: 'nope', title: 'X' })).status, 404);
+  step('a project created on the PC is published: the server makes <projects>/<slug>, the PC links it and the first sync uploads the files; a taken or bad slug — an error, nothing is linked');
+
   // ---------- the session survives a restart, a password change resets it ----------
   assert.equal((await req(VPS, 'GET', '/api/projects')).status, 200);
   await stop(VPS);

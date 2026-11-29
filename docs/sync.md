@@ -15,7 +15,11 @@ the server and carries changes both ways.
    MDHUB_SYNC_TOKEN=<token from the installer>
    ```
 3. Restart MDhub on the PC, open the project → sync icon in the header → **Привязать к проекту на сервере…** (Link to a
-   server project) → choose the project.
+   server project) → choose the project. A project that is not on the server yet: **Publish to the server…** — a title and
+   a name on disk (slug, by default a transliteration of the title; a taken one gets a number); the server creates
+   `projects/<slug>` (`MDHUB_PROJECTS_DIR`), the project is linked to it and the first sync uploads the files. If the
+   server has no projects at all, **Link to a project on the server…** opens the same form. The server must run MDhub
+   with this feature — an older one answers «The server cannot create projects yet».
 
 A project created on the server (on the phone or in the browser) that no project on the PC is linked to shows up on the PC
 by itself within a minute: the **New projects on the server** window pops up once, and after that the project waits in

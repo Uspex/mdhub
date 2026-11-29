@@ -5,6 +5,7 @@ import { h, $, toast, showMenu } from './dom.js';
 import { api } from './api.js';
 import { openOverlay, formDialog } from './dialogs.js';
 import { compareBuilds } from './shared/version.js';
+import { slugify, isSlug } from './shared/slug.js';
 import { t, lang } from './i18n.js';
 import { conflictDialog, previewNodes, fileRow } from './conflicts.js';
 
@@ -224,11 +225,41 @@ function renderSigns() {
   bar.hidden = !c && !gone;
 }
 
+/**
+ * A local project that is not on the server yet: the server creates a project with this title (slug — the folder name in
+ * its projects folder, by default a transliteration of the title, a taken one gets a number) and this project is linked
+ * to it; the first sync uploads the files.
+ */
+async function publishProject() {
+  const id = hub().state.project, local = hub().state.projects.find((p) => p.id === id);
+  let touched = false;
+  const res = await formDialog({
+    title: t('Publish to the server'), okLabel: t('Publish'),
+    fields: [{ name: 'title', label: t('Title'), value: local?.title ?? '' },
+      { name: 'slug', label: t('Name on disk (slug)'), hint: '' }],
+    onInput: (vals, inputs, changed, hints) => {
+      if (changed === 'slug') touched = inputs.slug.value !== '';
+      if (!touched) inputs.slug.value = vals.title ? slugify(vals.title) : '';
+      const s = inputs.slug.value.trim();
+      hints.slug.textContent = s ? `projects/${s}` : t('Filled in with a transliteration of the title. A taken name gets a number.');
+    },
+    submit: async (vals) => {
+      if (!vals.title) throw new Error(t('Enter a title.'));
+      if (touched && !isSlug(vals.slug)) throw new Error(t('Slug: lowercase Latin letters, digits and "_" only.'));
+      return api.syncPublish(id, vals.title, touched ? vals.slug : undefined);
+    },
+  });
+  if (!res) return;
+  status = res;
+  render();
+  toast(t('The project is published to the server as «{title}»: the files go with the first sync.', { title: res.remote.title }));
+}
+
 async function linkMenu(x, y) {
   const id = hub().state.project;
   let remotes;
   try { remotes = (await api.syncRemotes()).projects; } catch (e) { return toast(e.message, true); }
-  if (!remotes.length) return toast(t('There are no projects on the server. Connect a project folder in MDhub on the server.'), true);
+  if (!remotes.length) return publishProject();
   showMenu(x, y, remotes.map((r) => ({
     label: `${r.title} (${r.id})`,
     run: async () => {
@@ -257,7 +288,10 @@ badge.onclick = async () => {
       items.push('-');
       items.push({ label: t('Link to another project…'), run: () => linkMenu(x, y) });
       items.push({ label: t('Unlink from the server'), danger: true, run: async () => { status = await api.syncLink(id, null); render(); toast(t('The project is unlinked. The files on the PC and on the server stay as they are.')); } });
-    } else items.push({ label: t('Link to a project on the server…'), run: () => linkMenu(x, y) });
+    } else {
+      items.push({ label: t('Publish to the server…'), run: publishProject });
+      items.push({ label: t('Link to a project on the server…'), run: () => linkMenu(x, y) });
+    }
   }
   if (config.mode === 'server') {
     if (items.length) items.push('-');

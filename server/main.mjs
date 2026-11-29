@@ -120,7 +120,7 @@ function updateState() {
 }
 
 // ---------- sync ----------
-const syncServer = SERVER ? createSyncServer({ projects: loadProjects, projectRoot, self }) : {};
+const syncServer = SERVER ? createSyncServer({ projects: loadProjects, projectRoot, self, create: addServerProject }) : {};
 const sync = createSyncClient(settings, { projects: loadProjects, setRemote, log, self });
 const touched = (fn) => (q, b) => { const r = fn(q, b); sync.soon(b.project); return r; };
 
@@ -158,6 +158,12 @@ const routes = {
     const p = addProject({ title: b.title, root: b.root, create: true });
     sync.link(p.id, remote);
     return { project: p.id, ...sync.status(req) };
+  },
+  // a local project that is not on the server yet: the server creates one (title, slug) and this one is linked to it
+  'POST /api/sync/publish': async (q, b, req) => {
+    projectRoot(b.project);
+    const r = await sync.publish(b.project, String(b.title ?? '').trim(), String(b.slug ?? '').trim(), req);
+    return { remote: r, ...sync.status(req) };
   },
   'POST /api/sync/ignore': (q, b, req) => { sync.ignoreRemote(b.remote); return sync.status(req); },
   'POST /api/sync/offered': (q, b, req) => { sync.offeredRemotes(b.remotes); return sync.status(req); },

@@ -16,7 +16,10 @@ export default {
   'Server version {version}: {status}': 'Версия сервера {version}: {status}',
 
   // menu: linking and sync
-  'There are no projects on the server. Connect a project folder in MDhub on the server.': 'На сервере нет проектов. Подключите папку проекта в MDhub на сервере.',
+  'Publish to the server…': 'Опубликовать на сервере…',
+  'Publish to the server': 'Опубликовать на сервере',
+  'Publish': 'Опубликовать',
+  'The project is published to the server as «{title}»: the files go with the first sync.': 'Проект опубликован на сервере как «{title}»: файлы уйдут с первой сверкой.',
   'The project is linked to "{title}" on the server. First sync: matching files are linked, different ones become conflict copies.':
     'Проект привязан к «{title}» на сервере. Первая сверка: совпадающие файлы связываются, разные — копией-конфликтом.',
   'Server: {url} · project "{project}"': 'Сервер: {url} · проект «{project}»',
