@@ -102,4 +102,6 @@ export default {
   'Already in the project: {path}': 'Уже есть в проекте: {path}',
   'This cannot be transferred to the project: {path}': 'Это нельзя перенести в проект: {path}',
   'The server version is no longer on disk: {path}': 'Версии с сервера больше нет на диске: {path}',
+  'No such item in the trash: {path}': 'В корзине этого нет: {path}',
+  'Already exists: {path}': 'Уже есть: {path}',
 };

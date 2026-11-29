@@ -113,6 +113,78 @@ test('storage: move, slug change, order, trash', () => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('trash: list, restore with title, folder as one item, busy name, delete forever, empty, older bins', () => {
+  const root = sandbox();
+  store.setTitle(root, 'design/old_doc.md', 'Старый документ');
+  store.setOrder(root, '', ['readme.md', 'design']);
+  store.setTitle(root, 'design', 'Дизайн');
+  assert.deepEqual(store.trashList(root), { items: [], size: 0 }, 'no trash yet');
+
+  store.remove(root, 'design/old_doc.md');
+  store.remove(root, 'design'); // the folder with img/p.png — one item
+  let l = store.trashList(root);
+  assert.equal(l.items.length, 2);
+  const doc = l.items.find((x) => x.path === 'design/old_doc.md'), dir = l.items.find((x) => x.path === 'design');
+  assert.equal(doc.title, 'Старый документ');
+  assert.equal(doc.type, 'file');
+  assert.equal(doc.source, 'delete');
+  assert.equal(dir.type, 'dir');
+  assert.equal(dir.title, 'Дизайн', 'a folder title comes from its own .kb.json');
+  assert.equal(dir.files, 1);
+  assert.equal(l.size, doc.size + dir.size);
+  assert.match(doc.at, /^\d{4}-\d\d-\d\dT/);
+  // look inside: a file — its text without CR, a folder — its visible files, a file of the folder — an image with data
+  assert.deepEqual(store.trashPreview(root, doc.id), { path: 'design/old_doc.md', kind: 'md', size: 26, content: 'Text\n[up](../readme.md)\n', truncated: false });
+  const inDir = store.trashPreview(root, dir.id);
+  assert.deepEqual(inDir.files.map((x) => x.path), ['img/p.png'], 'hidden .kb.json is not listed');
+  const png = store.trashPreview(root, inDir.files[0].id);
+  assert.equal(png.kind, 'image');
+  assert.equal(png.src, 'data:image/png;base64,eA==');
+  assert.throws(() => store.trashPreview(root, `${dir.id}/../../readme.md`), /Invalid path/);
+
+  // the doc goes back first: its folder is gone — created again; the title returns to .kb.json
+  let r = store.trashRestore(root, doc.id);
+  assert.deepEqual(r, { path: 'design/old_doc.md', renamed: false });
+  assert.equal(store.tree(root).tree.children.find((c) => c.name === 'design').children.find((c) => c.name === 'old_doc.md').title, 'Старый документ');
+  // the folder: its place is taken now — restored next to it
+  r = store.trashRestore(root, dir.id);
+  assert.deepEqual(r, { path: 'design_2', renamed: true });
+  assert.ok(fs.existsSync(path.join(root, 'design_2', 'img', 'p.png')));
+  assert.equal(store.tree(root, { all: true }).tree.children.find((c) => c.name === 'design_2').title, 'Дизайн');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, '.kb.json'), 'utf8')).titles?.design_2, undefined, 'no folder title in the parent');
+  assert.deepEqual(store.trashList(root).items, [], 'restored items leave the trash');
+  assert.ok(!fs.existsSync(path.join(root, store.TRASH)), 'empty bins are removed');
+
+  // delete forever, then empty
+  store.remove(root, 'readme.md');
+  store.remove(root, 'design_2');
+  l = store.trashList(root);
+  const rd = l.items.find((x) => x.path === 'readme.md');
+  assert.deepEqual(store.trashDelete(root, [rd.id]), { removed: 1 });
+  assert.deepEqual(store.trashList(root).items.map((x) => x.path), ['design_2']);
+  assert.throws(() => store.trashRestore(root, rd.id), /No such item in the trash/);
+  assert.throws(() => store.trashRestore(root, '../x/readme.md'), /Invalid path/);
+  assert.throws(() => store.trashDelete(root, ['20261129-120000/../../readme.md']), /Invalid path/);
+  assert.equal(store.trashEmpty(root).removed, 1);
+  assert.ok(!fs.existsSync(path.join(root, store.TRASH)));
+
+  // an older bin without a note: every file is an item, the title — from <file>.title.txt; sync bins are marked
+  const old = path.join(root, store.TRASH, '20261120-101500', 'notes');
+  fs.mkdirSync(old, { recursive: true });
+  fs.writeFileSync(path.join(old, 'a.md'), 'A');
+  fs.writeFileSync(path.join(old, 'a.md.title.txt'), 'Заметка А');
+  fs.writeFileSync(path.join(old, 'b.md'), 'B');
+  fs.mkdirSync(path.join(root, store.TRASH, '20261121-101500-sync'), { recursive: true });
+  fs.writeFileSync(path.join(root, store.TRASH, '20261121-101500-sync', 'c.md'), 'C');
+  l = store.trashList(root);
+  assert.deepEqual(l.items.map((x) => [x.path, x.title, x.source]), [['c.md', undefined, 'sync'], ['notes/a.md', 'Заметка А', 'delete'], ['notes/b.md', undefined, 'delete']]);
+  assert.equal(l.items[1].at, '2026-11-20T10:15:00Z');
+  store.trashRestore(root, l.items[1].id);
+  assert.equal(store.tree(root).tree.children.find((c) => c.name === 'notes').children.find((c) => c.name === 'a.md').title, 'Заметка А');
+  assert.ok(!fs.existsSync(path.join(old, 'a.md.title.txt')), 'the title file goes with the restore');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('Link dialog: link under the cursor, markup, address without https', async () => {
   const { linkAround, linkMarkup, webHref } = await import('../public/js/shared/links.js');
   const line = 'See [site \\[fresh\\]](https://x.y/a "caption") & ![i](img/a.png) & [[wiki|label]]';
@@ -522,4 +594,22 @@ test('canvas: JSON Canvas read and written line by line, unknown fields kept, id
     assert.equal(C.rewriteFilePaths('{"nodes":[{"id":"a","type":"file","file":"ab/b.md"}],"edges":[]}', 'a', 'z'), null, 'only whole path parts');
     assert.equal(C.rewriteFilePaths('not json', 'a', 'z'), null);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('canvas shapes: every shape has a path inside its box, the outline inset, groups list every kind once', async () => {
+  const S = await import('../public/js/shared/shapes.js');
+  assert.equal(new Set(S.SHAPE_KINDS).size, S.SHAPE_KINDS.length);
+  for (const k of S.SHAPE_KINDS) assert.ok(S.SHAPE_NAMES[k], `name of ${k}`);
+  const pairs = (d) => [...d.matchAll(/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  for (const k of S.SHAPE_KINDS) for (const [w, h, inset] of [[200, 120, 0], [120, 200, 4], [24, 24, 3]]) {
+    const d = S.shapePath(k, w, h, inset);
+    assert.match(d, /^M/, k);
+    assert.match(d, /Z$/, k);
+    assert.doesNotMatch(d, /NaN|Infinity|undefined/, k);
+    for (const [x, y] of pairs(d)) assert.ok(x >= -0.05 && x <= w + 0.05 && y >= -0.05 && y <= h + 0.05, `${k} ${w}×${h}: ${x},${y}`);
+  }
+  // outline inset: the rectangle stands half a line inside the box
+  assert.equal(S.shapePath('rect', 100, 50, 2), 'M2,2L98,2L98,48L2,48Z');
+  assert.equal(S.shapePath('nope', 100, 50), S.shapePath('rect', 100, 50), 'unknown kind — a rectangle');
+  assert.deepEqual(S.defaultSize('ellipse'), { w: 140, h: 140 });
 });

@@ -185,6 +185,12 @@ const routes = {
   'POST /api/order': touched((q, b) => { store.setOrder(projectRoot(b.project), b.dir ?? '', b.order); return {}; }),
   'POST /api/move': touched((q, b) => store.move(projectRoot(b.project), b.from, b.toDir ?? '', { slug: b.slug, order: b.order })),
   'POST /api/delete': touched((q, b) => store.remove(projectRoot(b.project), b.path)),
+  // project trash (task 36): list, restore — back to its place, delete forever, empty
+  'GET /api/trash': (q) => store.trashList(projectRoot(q.project)),
+  'GET /api/trash/preview': (q) => store.trashPreview(projectRoot(q.project), q.id),
+  'POST /api/trash/restore': touched((q, b) => store.trashRestore(projectRoot(b.project), b.id)),
+  'POST /api/trash/delete': (q, b) => store.trashDelete(projectRoot(b.project), b.ids),
+  'POST /api/trash/empty': (q, b) => store.trashEmpty(projectRoot(b.project)),
   // image into the img folder next to the document; data — file contents in base64
   'POST /api/image': touched((q, b) => store.saveImage(projectRoot(b.project), b.doc, b.name, Buffer.from(String(b.data ?? ''), 'base64'))),
   // image tab, «Заменить» ("Replace"): different contents under the same name

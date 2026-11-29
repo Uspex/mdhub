@@ -3,7 +3,7 @@
 // to fix a broken file. The text is the single source of truth: every change on the board is written into it whole
 // (shared/canvasdoc.js — one node or edge per line, unknown fields kept), the board is drawn from it again.
 // Undo on the board — its own stack of texts; text edits made by hand start it anew.
-// Drawings are nodes of MDhub's own type "drawing" (the format has none): other programs skip them.
+// Drawings and shapes are nodes of MDhub's own types "drawing" and "shape" (the format has none): other programs skip them.
 // Outwardly — the same shape as the editor (el, value, reset, focus, shown…), so main.js keeps it in the tab list.
 import { h, showMenu, closeMenu } from './dom.js';
 import { icon } from './toolbar.js';
@@ -14,10 +14,11 @@ import * as C from './shared/canvasdoc.js';
 import { parseJson, lineCol } from './shared/jsondoc.js';
 import { renderMarkdown } from './mdpreview.js';
 import { toggleTask } from './mdcommands.js';
+import { SHAPE_GROUPS, SHAPE_NAMES, SHAPE_KINDS, shapePath, defaultSize } from './shared/shapes.js';
 
 const ZMIN = 0.1, ZMAX = 4, GRID = 24, CARD_W = 260, CARD_H = 120, UNDO_MAX = 200;
 const RESIZE = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
-const LONG_PRESS = 550, DOUBLE_TAP = 320, PEN_WIDTHS = [2, 4, 8], INK = '#e6e6e6';
+const LONG_PRESS = 550, DOUBLE_TAP = 320, INK = '#e6e6e6', W_MIN = 1, W_MAX = 100;
 /** Where tree drags put the path (tree.js) — a file from the project, not files from the system. */
 export const TREE_MIME = 'application/x-mdhub-path';
 const NS = 'http://www.w3.org/2000/svg';
@@ -42,6 +43,12 @@ function section(text, subpath) {
   return lines.slice(at, end).join('\n');
 }
 const r1 = (v) => Math.round(v * 10) / 10;
+/** A shape as a toolbar icon (24 × 24): outline, or filled. */
+function shapeIcon(kind, filled = false) {
+  const svg = svgEl('svg', { viewBox: '0 0 24 24', class: `tico cv-shico${filled ? ' filled' : ''}` });
+  svg.append(svgEl('path', { d: shapePath(kind, 24, 24, 3), 'fill-rule': 'evenodd' }));
+  return svg;
+}
 /** Smooth path through points (quadratic curves through the middles). */
 function inkPath(pts) {
   if (pts.length === 1) return `M${pts[0].x},${pts[0].y}l0.01,0`;
@@ -60,6 +67,7 @@ function inkPath(pts) {
 export function createCanvasTab(text, createText, hooks) {
   let doc = null, error = null, mode = 'canvas', placed = false, editing = null, selEdge = null, pending = null;
   let tool = 'select', penColor = '', penWidth = 4;
+  let shapeKind = 'rect', shapeStyle = 'outline', shapeColor = '', shapeWidth = 4; // the shape tool: what the next shape is
   const view = { x: 0, y: 0, z: 1 }, sel = new Set(), undoStack = [], redoStack = [];
   let pointer = null; // the last pointer position over the board (world) — where Ctrl+V puts cards
   const saved = (() => { try { return JSON.parse(localStorage.getItem(hooks.viewKey) || 'null'); } catch { return null; } })();
@@ -75,21 +83,79 @@ export function createCanvasTab(text, createText, hooks) {
     select: btn('pointer', t('Select and move (V)'), () => setTool('select')),
     pen: btn('pen', t('Draw (P)'), () => setTool('pen')),
     eraser: btn('eraser', t('Eraser (E)'), () => setTool('eraser')),
+    shape: h('button', { class: 'tbtn', type: 'button', 'data-tip': t('Shapes (S)'), 'aria-label': t('Shapes (S)'), onmousedown: keep, onclick: (e) => shapePicker(e.currentTarget) }, h('span', { class: 'tbox' })),
   };
+  // «Группа» groups the selection; when only groups are selected, «Разгруппировать» stands in its place
+  const groupBtn = btn('groupBox', t('Group'), () => addGroup(), t('Group'), false);
+  const ungroupBtn = btn('ungroupBox', t('Ungroup'), () => ungroup(), t('Ungroup'), false);
   const pct = h('button', { class: 'iv-pct', type: 'button', 'data-tip': t('Actual size (key 1)'), onmousedown: keep, onclick: () => zoomTo(1) });
   const boardActs = group(btn('plus', t('Card'), () => addCard(), t('Card')), btn('fileCard', t('File from the project'), () => addFileFromPicker(), t('File'), false),
-    btn('link', t('Link'), () => addLink(), t('Link'), false), btn('groupBox', t('Group'), () => addGroup(), t('Group'), false));
+    btn('link', t('Link'), () => addLink(), t('Link'), false), groupBtn, ungroupBtn);
   const zoomActs = group(btn('minus', t('Zoom out (key −)'), () => zoomTo(view.z / 1.25)), pct, btn('plus', t('Zoom in (key +)'), () => zoomTo(view.z * 1.25)),
     btn('fit', t('Everything on screen (key 0)'), () => fitAll(), t('Fit'), false));
   const colorBtn = btn('palette', t('Color'), (e) => palette(e.currentTarget));
-  const selActs = group(colorBtn, btn('trash', t('Delete'), () => removeSel()));
+  const colorActs = group(colorBtn); // the color of the selection — next to the tools and the settings of shapes and lines
+  const selActs = group(btn('trash', t('Delete'), () => removeSel()));
   // pen: color and thickness right on the panel
-  const penSw = (c, name) => h('button', { class: 'cv-sw small', type: 'button', 'data-c': c, 'data-tip': name, 'aria-label': name, style: `--c:${C.colorOf(c) ?? INK}`, onmousedown: keep, onclick: () => { penColor = c; renderPen(); } });
-  const penWidthBtn = (w) => h('button', { class: 'cv-pw', type: 'button', 'data-w': String(w), 'data-tip': t('Thickness {n}', { n: w }), onmousedown: keep, onclick: () => { penWidth = w; renderPen(); } }, h('span', { style: `width:${w + 2}px;height:${w + 2}px` }));
-  const penActs = group(penSw('', t('White')), Object.entries(COLOR_NAMES).map(([c, name]) => penSw(c, t(name))), h('span', { class: 'tb-sep' }), PEN_WIDTHS.map(penWidthBtn));
+  /** Thickness of a line: a number field 1–100 px; the wheel over it — ±1 (Shift — ±10). get() — the current value. */
+  function widthField(get, set) {
+    const tip = t('Line thickness');
+    const input = h('input', { class: 'cv-wfin', type: 'number', min: String(W_MIN), max: String(W_MAX), step: '1', 'aria-label': tip });
+    const dot = h('span', { class: 'cv-wfdot' });
+    const put = (v) => { const w = Math.round(Number(v)); if (Number.isFinite(w) && w >= W_MIN) set(Math.min(W_MAX, w)); };
+    input.addEventListener('input', () => put(input.value));
+    input.addEventListener('change', () => { put(input.value); input.value = String(get()); });
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); input.value = String(get()); stage.focus({ preventScroll: true }); }
+    });
+    input.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const w = Math.min(W_MAX, Math.max(W_MIN, get() + (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 10 : 1)));
+      set(w); input.value = String(w);
+    }, { passive: false });
+    const el = h('label', { class: 'cv-wf', 'data-tip': tip }, dot, input, h('span', { class: 'cv-wfpx', text: 'px' }));
+    return { el, show(v) { if (document.activeElement !== input) input.value = String(v); dot.style.setProperty('--w', `${Math.max(2, Math.min(16, v))}px`); } };
+  }
+  /** Own color: the system color picker; live — follows the picker while it is open, otherwise only when it closes. */
+  function customSw(set, live = true) {
+    const tip = t('Custom color');
+    const input = h('input', { class: 'cv-cpick', type: 'color', 'aria-label': tip });
+    const el = h('label', { class: 'cv-sw custom', 'data-tip': tip }, input);
+    if (live) input.addEventListener('input', () => set(input.value));
+    input.addEventListener('change', () => set(input.value));
+    return {
+      el,
+      show(c) {
+        const hex = String(c ?? '').startsWith('#') ? C.colorOf(c) : null;
+        el.classList.toggle('on', !!hex); el.classList.toggle('picked', !!hex);
+        el.style.setProperty('--c', hex ?? 'transparent');
+        if (hex?.length === 7) input.value = hex.toLowerCase();
+      },
+    };
+  }
+  const swatch = (c, name, pick) => h('button', { class: 'cv-sw small', type: 'button', 'data-c': c, 'data-tip': name, 'aria-label': name, style: `--c:${C.colorOf(c) ?? INK}`, onmousedown: keep, onclick: () => pick(c) });
+  const swatches = (pick) => [swatch('', t('White'), pick), ...Object.entries(COLOR_NAMES).map(([c, name]) => swatch(c, t(name), pick))];
+  // pen: color (for the tool) and thickness (the tool, or the selected drawings)
+  const penPick = (c) => { penColor = c; renderPen(); };
+  const penCustom = customSw(penPick);
+  penCustom.el.classList.add('small');
+  const penSwatches = h('span', { class: 'cv-pensw' }, swatches(penPick), penCustom.el);
+  const penW = widthField(() => penWidthNow(), (w) => setPenWidth(w));
+  const penActs = group(penSwatches, h('span', { class: 'tb-sep' }), penW.el);
+  // shapes: outline or fill, color (for the tool; the selection — the «Цвет» button), thickness of the outline
+  const styleBtn = (s, label) => h('button', { class: 'tbtn cv-st', type: 'button', 'data-s': s, 'data-tip': label, 'aria-label': label, onmousedown: keep, onclick: () => setShapeStyle(s) },
+    h('span', { class: 'tbox' }, shapeIcon('rounded', s === 'fill')));
+  const shapePick = (c) => { shapeColor = c; renderShapeActs(); };
+  const shapeCustom = customSw(shapePick);
+  shapeCustom.el.classList.add('small');
+  const shapeSwatches = h('span', { class: 'cv-shsw' }, swatches(shapePick), shapeCustom.el);
+  const shapeW = widthField(() => shapeWidthNow(), (w) => setShapeWidth(w));
+  const shapeWidths = h('span', { class: 'cv-shw' }, h('span', { class: 'tb-sep' }), shapeW.el);
+  const shapeActs = group(styleBtn('outline', t('Outline')), styleBtn('fill', t('Fill')), shapeSwatches, shapeWidths);
   // the text of the file opens only to fix a broken file (the error on the board); back — «Холст»
   const textActs = group(btn('canvas', t('Canvas'), () => setMode('canvas'), t('Canvas')), btn('braces', t('Format'), () => formatText(), t('Format')));
-  const bar = h('div', { class: 'imgbar jv-bar' }, h('div', { class: 'tbar' }, group(tools.select, tools.pen, tools.eraser), penActs, boardActs, selActs, zoomActs, textActs));
+  const bar = h('div', { class: 'imgbar jv-bar' }, h('div', { class: 'tbar' }, group(tools.select, tools.pen, tools.eraser, tools.shape), colorActs, penActs, shapeActs, boardActs, selActs, zoomActs, textActs));
 
   // ---------- board ----------
   const edgesSvg = svgEl('svg', { class: 'cv-edges' });
@@ -118,13 +184,18 @@ export function createCanvasTab(text, createText, hooks) {
     reparse(); render();
   }
   /** Write the board into the text: mutate(doc) changes the objects, the file is rewritten in one layout. */
-  function commit(mutate) {
+  let lastMerge = null;
+  /** merge — a key: the same changes one after another (within a second) make one step of undo. */
+  function commit(mutate, merge = null) {
     if (!doc) return;
     const before = txt.value;
     mutate?.(doc);
     const next = C.serializeCanvas(doc);
     if (next === before) { render(); return; }
-    undoStack.push(before);
+    const now = Date.now();
+    const same = merge && lastMerge?.key === merge && now - lastMerge.at < 1000 && undoStack.length;
+    lastMerge = merge ? { key: merge, at: now } : null;
+    if (!same) undoStack.push(before);
     if (undoStack.length > UNDO_MAX) undoStack.shift();
     redoStack.length = 0;
     setText(next);
@@ -175,11 +246,14 @@ export function createCanvasTab(text, createText, hooks) {
     txt.el.hidden = board;
     for (const [k, b] of Object.entries(tools)) { b.classList.toggle('on', k === tool); b.setAttribute('aria-pressed', String(k === tool)); }
     tools.select.parentElement.hidden = boardActs.hidden = zoomActs.hidden = !board || showErr;
-    penActs.hidden = !board || showErr || tool !== 'pen';
-    selActs.hidden = !board || showErr || !(sel.size || selEdge);
+    penActs.hidden = !board || showErr || !(tool === 'pen' || (tool === 'select' && doc && selDrawings().length));
+    shapeActs.hidden = !board || showErr || !(tool === 'shape' || (tool === 'select' && doc && selShapes().length));
+    selActs.hidden = colorActs.hidden = !board || showErr || !(sel.size || selEdge);
+    const groupsOnly = onlyGroups();
+    groupBtn.hidden = groupsOnly; ungroupBtn.hidden = !groupsOnly;
     textActs.hidden = board;
     stage.dataset.tool = tool;
-    renderPen();
+    renderPen(); renderShapeActs();
     if (!board) txt.shown();
     if (showErr) renderError();
     else if (board && doc) {
@@ -191,8 +265,38 @@ export function createCanvasTab(text, createText, hooks) {
     hooks.status();
   }
   function renderPen() {
-    for (const b of penActs.querySelectorAll('.cv-sw')) b.classList.toggle('on', b.dataset.c === penColor);
-    for (const b of penActs.querySelectorAll('.cv-pw')) b.classList.toggle('on', Number(b.dataset.w) === penWidth);
+    for (const b of penActs.querySelectorAll('button.cv-sw')) b.classList.toggle('on', b.dataset.c === penColor);
+    penCustom.show(penColor);
+    penSwatches.hidden = tool !== 'pen';
+    penW.show(penWidthNow());
+  }
+  const selDrawings = () => doc.nodes.filter((n) => sel.has(n.id) && n.type === 'drawing');
+  const penWidthNow = () => (tool === 'pen' ? penWidth : Number(doc && selDrawings()[0]?.strokeWidth) || 4);
+  function setPenWidth(w) {
+    if (tool === 'pen') { penWidth = w; return renderPen(); }
+    commit(() => { for (const n of selDrawings()) n.strokeWidth = w; }, `w:${[...sel].join()}`);
+  }
+  /** The shape panel: the tool's settings, or those of the first selected shape. */
+  function renderShapeActs() {
+    tools.shape.firstChild.replaceChildren(shapeIcon(shapeKind));
+    const first = tool === 'shape' ? null : doc && selShapes()[0];
+    const style = first ? (first.style === 'fill' ? 'fill' : 'outline') : shapeStyle;
+    for (const b of shapeActs.querySelectorAll('.cv-st')) b.classList.toggle('on', b.dataset.s === style);
+    for (const b of shapeActs.querySelectorAll('button.cv-sw')) b.classList.toggle('on', b.dataset.c === shapeColor);
+    shapeCustom.show(shapeColor);
+    shapeW.show(shapeWidthNow());
+    shapeSwatches.hidden = tool !== 'shape';
+    shapeWidths.hidden = style === 'fill';
+  }
+  const selShapes = () => doc.nodes.filter((n) => sel.has(n.id) && n.type === 'shape');
+  function setShapeStyle(s) {
+    if (tool === 'shape') { shapeStyle = s; return renderShapeActs(); }
+    commit(() => { for (const n of selShapes()) { if (s === 'fill') n.style = 'fill'; else { delete n.style; if (!n.strokeWidth) n.strokeWidth = shapeWidth; } } });
+  }
+  const shapeWidthNow = () => (tool === 'shape' ? shapeWidth : Number(doc && selShapes()[0]?.strokeWidth) || 4);
+  function setShapeWidth(w) {
+    if (tool === 'shape') { shapeWidth = w; return renderShapeActs(); }
+    commit(() => { for (const n of selShapes()) n.strokeWidth = w; }, `w:${[...sel].join()}`);
   }
   function renderError() {
     errEl.replaceChildren(h('div', { class: 'jv-errbox' }, h('div', { text: errorText() }),
@@ -201,12 +305,14 @@ export function createCanvasTab(text, createText, hooks) {
   function renderNodes() {
     nodesEl.replaceChildren(...doc.nodes.map((n) => nodeEl(n)));
   }
-  const KNOWN = ['text', 'file', 'link', 'group', 'drawing'];
+  const KNOWN = ['text', 'file', 'link', 'group', 'drawing', 'shape'];
   function nodeEl(n) {
     const r = C.rect(n), col = C.colorOf(n.color), type = KNOWN.includes(n.type) ? n.type : 'other';
-    const box = h('div', { class: `cv-node cv-${type}${sel.has(n.id) ? ' sel' : ''}${col ? ' colored' : ''}`, 'data-id': n.id,
+    const box = h('div', { class: `cv-node cv-${type}${sel.has(n.id) ? ' sel' : ''}${col ? ' colored' : ''}${type === 'shape' && n.style === 'fill' ? ' filled' : ''}`, 'data-id': n.id,
       style: `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;${col ? `--c:${col};` : ''}` });
+    if (type === 'shape') box.append(shapeSvg(n, r));
     if (editing?.id === n.id) box.append(editing.area);
+    else if (type === 'shape') { if (n.text) box.append(h('div', { class: 'cv-stext' }, renderMarkdown(String(n.text)))); }
     else if (type === 'text') box.append(h('div', { class: 'cv-body' }, renderMarkdown(String(n.text ?? ''), { onToggle: (line) => commit(() => { const m = nodeById(n.id); m.text = toggleTask(String(m.text ?? ''), line); }) })));
     else if (type === 'file') box.append(...fileCard(n));
     else if (type === 'link') box.append(linkCard(n));
@@ -268,6 +374,13 @@ export function createCanvasTab(text, createText, hooks) {
     const svg = svgEl('svg', { class: 'cv-ink', viewBox: `0 0 ${vw} ${vh}`, preserveAspectRatio: 'none' });
     const w = (Number(n.strokeWidth) || 4) * k;
     svg.append(svgEl('path', { class: 'hit', d: n.path ?? '', 'stroke-width': Math.max(w, 14 * k) }), svgEl('path', { class: 'ink', d: n.path ?? '', 'stroke-width': w }));
+    return svg;
+  }
+  /** A shape in its box: the path in real pixels (the outline keeps its thickness when the shape is stretched). */
+  function shapeSvg(n, r) {
+    const fill = n.style === 'fill', w = Number(n.strokeWidth) || 4;
+    const svg = svgEl('svg', { class: 'cv-shp', viewBox: `0 0 ${r.w} ${r.h}` });
+    svg.append(svgEl('path', { class: fill ? 'fill' : 'line', d: shapePath(SHAPE_KINDS.includes(n.shape) ? n.shape : 'rect', r.w, r.h, fill ? 0 : w / 2), 'stroke-width': fill ? null : w, 'fill-rule': 'evenodd' }));
     return svg;
   }
   /** Ends of an arrow: the tip at b, coming from the direction of p. */
@@ -428,6 +541,7 @@ export function createCanvasTab(text, createText, hooks) {
     if (e.button !== 0 || !doc) return;
     if (tool === 'pen') return draw(e);
     if (tool === 'eraser') return erase(e);
+    if (tool === 'shape') return drawShape(e);
     // a finger: a double tap — as a double click; a long press — the menu
     if (e.pointerType === 'touch') {
       const now = Date.now();
@@ -472,7 +586,7 @@ export function createCanvasTab(text, createText, hooks) {
       for (const n of doc.nodes) if (overlaps(C.rect(n), box)) sel.add(n.id);
       selEdge = null;
       renderNodes();
-      selActs.hidden = !sel.size;
+      selActs.hidden = colorActs.hidden = !sel.size;
     }, () => { marquee.hidden = true; render(); }, () => { marquee.hidden = true; render(); });
   }
   function pressNode(e, id, reEdit = null) {
@@ -503,7 +617,7 @@ export function createCanvasTab(text, createText, hooks) {
   /** Resize by an edge or a corner (dir: n s e w and their pairs): the opposite side stays in place. */
   function resize(e, id, dir = 'se', reEdit = null) {
     const n = nodeById(id), r = C.rect(n), box = nodesEl.querySelector(`[data-id="${CSS.escape(id)}"]`);
-    const minW = n.type === 'drawing' ? 8 : C.MIN_W, minH = n.type === 'drawing' ? 8 : C.MIN_H;
+    const small = n.type === 'drawing' ? 8 : n.type === 'shape' ? 16 : 0, minW = small || C.MIN_W, minH = small || C.MIN_H;
     if (!sel.has(id)) select([id]);
     track(e, (dx, dy) => {
       const mx = dx / view.z, my = dy / view.z;
@@ -515,6 +629,7 @@ export function createCanvasTab(text, createText, hooks) {
       Object.assign(n, { x: Math.round(x), y: Math.round(y), width: Math.round(w), height: Math.round(ht) });
       Object.assign(box.style, { left: `${n.x}px`, top: `${n.y}px`, width: `${n.width}px`, height: `${n.height}px` });
       if (n.type === 'drawing') box.querySelector('.cv-ink')?.replaceWith(drawingSvg(n, C.rect(n)));
+      if (n.type === 'shape') box.querySelector('.cv-shp')?.replaceWith(shapeSvg(n, C.rect(n)));
       renderEdges();
     }, (moved) => { if (moved) commit(); if (reEdit) startEdit(reEdit); }, () => { reparse(); render(); });
   }
@@ -613,6 +728,37 @@ export function createCanvasTab(text, createText, hooks) {
       });
     }, () => live.remove());
   }
+  /**
+   * A shape: dragged — the box from the press to the pointer (Shift — square); a click — the shape of its own size around
+   * the point. After it — back to «Выбор», the new shape selected.
+   */
+  function drawShape(e) {
+    const p0 = toWorld(e.clientX, e.clientY), kind = shapeKind, fill = shapeStyle === 'fill', width = shapeWidth, color = C.colorOf(shapeColor) ?? INK;
+    const live = svgEl('path', fill ? { class: 'cv-live', fill: color, 'fill-opacity': 0.7, stroke: 'none', 'fill-rule': 'evenodd' } : { class: 'cv-live', stroke: color, 'stroke-width': width, 'fill-rule': 'evenodd' });
+    let box = null;
+    track(e, (dx, dy, ev) => {
+      const p = toWorld(ev.clientX, ev.clientY);
+      let w = p.x - p0.x, ht = p.y - p0.y;
+      if (ev.shiftKey) { const m = Math.max(Math.abs(w), Math.abs(ht)); w = (w < 0 ? -1 : 1) * m; ht = (ht < 0 ? -1 : 1) * m; }
+      box = { x: Math.min(p0.x, p0.x + w), y: Math.min(p0.y, p0.y + ht), w: Math.abs(w), h: Math.abs(ht) };
+      live.setAttribute('d', shapePath(kind, Math.max(1, box.w), Math.max(1, box.h), fill ? 0 : width / 2));
+      live.setAttribute('transform', `translate(${box.x},${box.y})`);
+      if (!live.isConnected) inkSvg.append(live);
+    }, () => {
+      live.remove();
+      if (!box || box.w < 12 || box.h < 12) { const d = defaultSize(kind); box = { x: p0.x - d.w / 2, y: p0.y - d.h / 2, w: d.w, h: d.h }; }
+      let id = null;
+      commit((d) => {
+        id = C.newId(d);
+        const n = { id, type: 'shape', shape: kind, x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.w), height: Math.round(box.h) };
+        if (fill) n.style = 'fill'; else n.strokeWidth = width;
+        if (shapeColor) n.color = shapeColor;
+        d.nodes.push(n);
+      });
+      tool = 'select';
+      if (id) select([id]); else render();
+    }, () => live.remove());
+  }
   /** Eraser: the drawings the pointer passes over disappear (in one step of undo). */
   function erase(e) {
     const gone = new Set();
@@ -663,15 +809,16 @@ export function createCanvasTab(text, createText, hooks) {
       const id = nodeE.dataset.id, n = nodeById(id);
       if (!n) return;
       if (!sel.has(id)) select([id]);
-      const several = sel.size > 1 && selectedNodes().some((x) => x.type !== 'group');
       showMenu(cx, cy, [
-        n.type === 'text' ? { label: t('Edit'), run: () => startEdit(id) } : n.type === 'group' ? { label: t('Group label'), run: () => startEdit(id) } : null,
+        n.type === 'text' ? { label: t('Edit'), run: () => startEdit(id) } : n.type === 'group' ? { label: t('Group label'), run: () => startEdit(id) } : n.type === 'shape' ? { label: t('Edit text'), run: () => startEdit(id) } : null,
+        n.type === 'shape' ? { label: t('Shape…'), run: () => shapePicker(null, cx, cy, true) } : null,
+        n.type === 'shape' ? (n.style === 'fill' ? { label: t('Outline'), run: () => setShapeStyle('outline') } : { label: t('Fill'), run: () => setShapeStyle('fill') }) : null,
         n.type === 'file' && n.file ? { label: t('Open file'), run: () => hooks.openFile?.(n.file) } : null,
         n.type === 'link' && n.url ? { label: t('Open link'), run: () => hooks.openLink?.(n.url) } : null,
         n.type === 'link' ? { label: t('Change link…'), run: () => addLink(n) } : null,
         { label: t('Color…'), run: () => palette(null, cx, cy) },
         { label: t('Duplicate'), run: () => duplicate() },
-        several || n.type !== 'group' ? { label: t('Group'), run: () => addGroup() } : null,
+        onlyGroups() ? { label: t('Ungroup'), run: () => ungroup() } : { label: t('Group'), run: () => addGroup() },
         '-',
         { label: t('Bring to front'), run: () => reorder(true) },
         { label: t('Send to back'), run: () => reorder(false) },
@@ -777,10 +924,25 @@ export function createCanvasTab(text, createText, hooks) {
     });
     if (id) { select([id]); startEdit(id); }
   }
+  const onlyGroups = () => !!doc && sel.size > 0 && selectedNodes().every((n) => n.type === 'group');
+  /** Ungroup: the selected groups disappear (their edges too), what lay inside stays and gets selected. */
+  function ungroup() {
+    if (editing) finishEdit();
+    const groups = doc ? selectedNodes().filter((n) => n.type === 'group') : [];
+    if (!groups.length) return;
+    const ids = new Set(groups.map((g) => g.id));
+    const inner = doc.nodes.filter((n) => !ids.has(n.id) && groups.some((g) => inside(C.rect(n), C.rect(g)))).map((n) => n.id);
+    sel.clear(); selEdge = null;
+    commit((d) => {
+      d.nodes = d.nodes.filter((n) => !ids.has(n.id));
+      d.edges = d.edges.filter((e) => !ids.has(e.fromNode) && !ids.has(e.toNode));
+    });
+    select(inner);
+  }
   function openNode(id) {
     const n = nodeById(id);
     if (!n) return;
-    if (n.type === 'text' || n.type === 'group') return startEdit(id);
+    if (n.type === 'text' || n.type === 'group' || n.type === 'shape') return startEdit(id);
     if (n.type === 'file' && n.file) return hooks.openFile?.(n.file);
     if (n.type === 'link' && n.url) return hooks.openLink?.(n.url);
   }
@@ -791,10 +953,10 @@ export function createCanvasTab(text, createText, hooks) {
     const n = nodeById(id);
     if (!n) return;
     if (editing) finishEdit();
-    const group = n.type === 'group';
-    const area = h(group ? 'input' : 'textarea', { class: group ? 'cv-gedit' : 'cv-edit', spellcheck: prefs.spell ? 'true' : 'false', placeholder: group ? t('Group label') : '' });
+    const group = n.type === 'group', shape = n.type === 'shape';
+    const area = h(group ? 'input' : 'textarea', { class: group ? 'cv-gedit' : shape ? 'cv-edit cv-sedit' : 'cv-edit', spellcheck: prefs.spell ? 'true' : 'false', placeholder: group ? t('Group label') : '' });
     area.value = String((group ? n.label : n.text) ?? '');
-    editing = { id, area, draft, group, h: C.rect(n).h };
+    editing = { id, area, draft, group, shape, h: C.rect(n).h };
     area.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Escape' || (e.key === 'Enter' && (group || e.ctrlKey || e.metaKey))) { e.preventDefault(); finishEdit(); stage.focus({ preventScroll: true }); }
@@ -811,6 +973,12 @@ export function createCanvasTab(text, createText, hooks) {
     if (!editing || editing.group) return;
     const box = editing.area.parentElement;
     if (!box) return;
+    if (editing.shape) { // a shape keeps its size: the field fits its text and stands in the middle
+      const a = editing.area;
+      a.style.height = 'auto';
+      a.style.height = `${Math.min(a.scrollHeight + 2, box.clientHeight)}px`;
+      return;
+    }
     const need = editing.area.scrollHeight + 2;
     if (need > box.clientHeight) { editing.h = Math.ceil(need); box.style.height = `${editing.h}px`; renderEdges(); }
   }
@@ -824,6 +992,7 @@ export function createCanvasTab(text, createText, hooks) {
     if (ed.draft && !value.trim()) { doc.nodes = doc.nodes.filter((x) => x !== n); sel.delete(ed.id); return render(); }
     commit(() => {
       if (ed.group) { if (value.trim()) n.label = value; else delete n.label; return; }
+      if (ed.shape) { if (value.trim()) n.text = value; else delete n.text; return; }
       n.text = value;
       if (ed.h > C.rect(n).h) n.height = ed.h;
     });
@@ -945,13 +1114,45 @@ export function createCanvasTab(text, createText, hooks) {
     const cur = (selEdge ? doc.edges.find((e) => e.id === selEdge) : selectedNodes()[0])?.color ?? '';
     const sw = (c, name) => h('button', { class: `cv-sw${String(cur) === c ? ' on' : ''}`, type: 'button', 'data-tip': name, 'aria-label': name, style: c ? `--c:${C.colorOf(c)}` : null,
       onmousedown: keep, onclick: () => { closePalette(); setColor(c); } });
-    paletteEl = h('div', { class: 'cv-palette' }, sw('', t('No color')), Object.entries(COLOR_NAMES).map(([c, name]) => sw(c, t(name))));
+    const own = customSw((c) => { closePalette(); setColor(c); }, false);
+    own.show(cur);
+    paletteEl = h('div', { class: 'cv-palette' }, sw('', t('No color')), Object.entries(COLOR_NAMES).map(([c, name]) => sw(c, t(name))), own.el);
     document.body.append(paletteEl);
     const r = anchorEl?.getBoundingClientRect(), pr = paletteEl.getBoundingClientRect();
     paletteEl.style.left = `${Math.max(4, Math.min(r ? r.left : x, innerWidth - pr.width - 4))}px`;
     paletteEl.style.top = `${Math.min(r ? r.bottom + 4 : y, innerHeight - pr.height - 4)}px`;
   }
-  const outside = (e) => { if (paletteEl && !paletteEl.contains(e.target) && !colorBtn.contains(e.target)) closePalette(); };
+  const outside = (e) => {
+    if (paletteEl && !paletteEl.contains(e.target) && !colorBtn.contains(e.target)) closePalette();
+    if (pickerEl && !pickerEl.contains(e.target) && !tools.shape.contains(e.target)) closePicker();
+  };
+
+  // ---------- shapes: the list to pick from ----------
+  let pickerEl = null;
+  function closePicker() { pickerEl?.remove(); pickerEl = null; tools.shape.classList.remove('open'); }
+  /**
+   * The list of shapes in groups. From the toolbar — the picked shape becomes the tool; replace (the menu of a shape) —
+   * the selected shapes change their kind.
+   */
+  function shapePicker(anchorEl, x, y, replace = false) {
+    closeMenu(); closePalette();
+    if (pickerEl) { closePicker(); if (anchorEl) return; }
+    if (editing) finishEdit();
+    const cur = replace ? selShapes()[0]?.shape : shapeKind;
+    const pick = (kind) => {
+      closePicker();
+      if (replace) return commit(() => { for (const n of selShapes()) n.shape = kind; });
+      shapeKind = kind;
+      setTool('shape');
+    };
+    pickerEl = h('div', { class: 'cv-shapes' }, SHAPE_GROUPS.flatMap((g) => [h('div', { class: 'cv-shgrp', text: t(g.name) }),
+      h('div', { class: 'cv-shgrid' }, g.kinds.map((k) => h('button', { class: `cv-shbtn${k === cur ? ' on' : ''}`, type: 'button', 'data-kind': k, 'data-tip': t(SHAPE_NAMES[k]), 'aria-label': t(SHAPE_NAMES[k]), onmousedown: keep, onclick: () => pick(k) }, shapeIcon(k))))]));
+    document.body.append(pickerEl);
+    if (anchorEl) anchorEl.classList.add('open');
+    const r = anchorEl?.getBoundingClientRect(), pr = pickerEl.getBoundingClientRect();
+    pickerEl.style.left = `${Math.max(4, Math.min(r ? r.left : x, innerWidth - pr.width - 4))}px`;
+    pickerEl.style.top = `${Math.max(4, Math.min(r ? r.bottom + 4 : y, innerHeight - pr.height - 4))}px`;
+  }
   addEventListener('pointerdown', outside, true);
 
   // ---------- keys ----------
@@ -967,7 +1168,9 @@ export function createCanvasTab(text, createText, hooks) {
     if (k === 'v' || k === 'м') { setTool('select'); return; } // i18n-ok: keyboard layout key
     if (k === 'p' || k === 'з') { setTool('pen'); return; } // i18n-ok: keyboard layout key
     if (k === 'e' || k === 'у') { setTool('eraser'); return; } // i18n-ok: keyboard layout key
+    if (k === 's' || k === 'ы') { setTool('shape'); return; } // i18n-ok: keyboard layout key
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeSel(); return; }
+    if (e.key === 'Escape' && pickerEl) { e.preventDefault(); closePicker(); return; }
     if (e.key === 'Escape') { if (tool !== 'select') { e.preventDefault(); setTool('select'); } else if (sel.size || selEdge) { e.preventDefault(); select([]); } return; }
     if (e.key === 'Enter' && sel.size === 1) { e.preventDefault(); openNode([...sel][0]); return; }
     if (e.key === 'Enter' && selEdge) { e.preventDefault(); editLabel(selEdge); return; }
@@ -1012,7 +1215,9 @@ export function createCanvasTab(text, createText, hooks) {
       if (mode === 'text') { const c = txt.caretInfo; return [...(error ? [{ text: errorText(), err: true }] : []), { text: t('Ln {line}, col {col}', c) }]; }
       if (error) return [{ text: errorText(), err: true }];
       if (!doc) return [];
-      const out = [{ text: tn(doc.nodes.filter((n) => n.type !== 'drawing').length, '{n} card', '{n} cards') }, { text: tn(doc.edges.length, '{n} connection', '{n} connections') }];
+      const out = [{ text: tn(doc.nodes.filter((n) => n.type !== 'drawing' && n.type !== 'shape').length, '{n} card', '{n} cards') }, { text: tn(doc.edges.length, '{n} connection', '{n} connections') }];
+      const shapes = doc.nodes.filter((n) => n.type === 'shape').length;
+      if (shapes) out.push({ text: tn(shapes, '{n} shape', '{n} shapes') });
       const ink = doc.nodes.filter((n) => n.type === 'drawing').length;
       if (ink) out.push({ text: tn(ink, '{n} stroke', '{n} strokes') });
       if (sel.size > 1) out.push({ text: tn(sel.size, '{n} selected', '{n} selected') });
@@ -1023,7 +1228,7 @@ export function createCanvasTab(text, createText, hooks) {
     get selectedText() { return ''; },
     cmd() {}, setMarks() {}, linkInfo() { return null; },
     destroy() {
-      closePalette();
+      closePalette(); closePicker();
       clearTimeout(pressTimer);
       removeEventListener('pointerdown', outside, true);
       removeEventListener('pointerup', lift); removeEventListener('pointercancel', lift);

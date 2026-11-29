@@ -11,7 +11,8 @@ When you create a document, MDhub suggests a lowercase file name, transliterates
 underscores. For example, in the demo project the page "Links and images" is stored as `links_and_images.md`. If you
 rename it in the tree to «Ссылки и изображения», the file path and links to it stay the same. If you move the file
 through MDhub, the editor updates relative Markdown links across the project. Documents deleted in the editor go to the
-project's `.mdhub_trash` folder.
+project's `.mdhub_trash` folder; the trash button above the tree lists them — restore to the same place
+(with the title) or delete forever, one by one or all at once.
 
 ## What happens when you edit
 

@@ -34,7 +34,8 @@ node scripts/ctl.mjs logs       # last lines of logs/mdhub.log
 
 A project is any folder with `.md` files: project list → **Открыть…** (Open…) → path and title. MDhub stores titles and order in
 `.kb.json` files inside the folder; the Markdown files are left as they are. Deleted files go to `.mdhub_trash` inside the
-project.
+project: the trash button above the tree (or «Trash…» in the tree menu) restores them or deletes them forever,
+«Empty trash» removes everything.
 
 ## Settings
 

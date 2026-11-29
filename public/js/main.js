@@ -8,6 +8,7 @@ import { createJsonTab } from './jsonview.js';
 import { createCanvasTab } from './canvasview.js';
 import { itemsFromDrop, itemsFromFiles, transferDialog } from './transfer.js';
 import { createFindPanel } from './findpanel.js';
+import { openTrash } from './trash.js';
 import { locate } from './shared/search.js';
 import { createProjectMenu } from './projectmenu.js';
 import { loadEditor, loadJsonText } from './editor.js';
@@ -511,6 +512,18 @@ async function removeNode(node) {
     await refreshTree();
   } catch (e) { fail(e); }
 }
+/** Project trash (task 36): restored items reappear in the tree and get selected. */
+function showTrash() {
+  if (!S.project) return;
+  openTrash({
+    project: S.project, title: projectTitle(), fail,
+    onRestored: async (p, renamed) => {
+      await refreshTree();
+      tree.select(p);
+      toast(renamed ? t('Restored under a new name: {path}', { path: p }) : t('Restored: {path}', { path: p }));
+    },
+  });
+}
 function insertToc(dirNode) {
   const d = docTab();
   if (!d) return toast(t('First open the document to insert the table of contents into.'), true);
@@ -582,7 +595,7 @@ function nodeMenu(node, x, y) {
     }
     items.push({ label: t('Copy path'), run: () => copy(node.path) }, '-', { label: t('Move to trash…'), danger: true, run: () => removeNode(node) });
   }
-  items.push('-', allItem);
+  items.push('-', allItem, { label: t('Trash…'), run: showTrash });
   showMenu(x, y, items);
 }
 
@@ -811,6 +824,7 @@ $('#mode-find').onclick = () => openFind();
 $('#btn-new-file').onclick = () => S.project && newItem('file');
 $('#btn-new-dir').onclick = () => S.project && newItem('dir');
 $('#btn-all-files').onclick = () => setShowAll(!showAll);
+$('#btn-trash').onclick = showTrash;
 $('#btn-all-files').classList.toggle('on', showAll);
 $('#btn-goto').onclick = gotoFile;
 $('#btn-settings').onclick = () => settings();

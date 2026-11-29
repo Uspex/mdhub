@@ -396,15 +396,183 @@ export function move(root, from, toDir, { slug, order } = {}) {
 export function remove(root, rel) {
   const abs = resolveIn(root, rel);
   if (!rel || !fs.existsSync(abs)) throw new HubError(404, 'No such item: {path}', undefined, { path: rel });
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
-  const dest = path.join(root, TRASH, stamp, ...rel.split('/'));
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
   const parentAbs = path.dirname(abs), name = path.basename(abs);
   const man = readManifest(parentAbs);
-  if (man.titles[name]) fs.writeFileSync(`${dest}.title.txt`, man.titles[name]);
+  const isDir = fs.statSync(abs).isDirectory(); // a folder's title is in its own .kb.json and goes along with it
+  const dest = trashDest(root, rel, '', { path: rel, type: isDir ? 'dir' : 'file', title: isDir ? readManifest(abs).title : man.titles[name] });
   fs.renameSync(abs, dest);
   delete man.titles[name];
   man.order = man.order.filter((n) => n !== name);
   writeManifest(parentAbs, man);
   return { trashed: path.relative(root, dest).split(path.sep).join('/') };
+}
+
+// ---------- trash: list, restore, delete forever, empty (task 36) ----------
+// .mdhub_trash/<YYYYMMDD-HHMMSS>[-tag]/<path in the project>; tag — sync | conflict (put there by sync.mjs).
+// Every bin folder notes what was deleted in it — .items.json: [{ path, type, title, source }]: a folder is one item,
+// the title goes back to .kb.json on restore. Older bins have no note: every file is an item, title — <file>.title.txt.
+const TRASH_NOTE = '.items.json';
+const trashStamp = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+function readNote(binAbs) {
+  try { const v = JSON.parse(fs.readFileSync(path.join(binAbs, TRASH_NOTE), 'utf8')).items; return Array.isArray(v) ? v.filter((x) => typeof x?.path === 'string') : []; } catch { return []; }
+}
+function writeNote(binAbs, items) {
+  if (items.length) fs.writeFileSync(path.join(binAbs, TRASH_NOTE), JSON.stringify({ items }, null, 2) + '\n');
+  else fs.rmSync(path.join(binAbs, TRASH_NOTE), { force: true });
+}
+/**
+ * Where to put rel in the trash (the folder is created, the item is noted); the caller moves it there. tag — '' for
+ * deletion in MDhub, 'sync' / 'conflict' for sync. A bin with this path already in it (two deletions within a second)
+ * gets a number.
+ */
+export function trashDest(root, rel, tag, item) {
+  const base = trashStamp() + (tag ? `-${tag}` : '');
+  let bin = base;
+  for (let i = 2; fs.existsSync(path.join(root, TRASH, bin, ...rel.split('/'))); i++) bin = `${base}-${i}`;
+  const binAbs = path.join(root, TRASH, bin), dest = path.join(binAbs, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const clean = { path: rel, type: item?.type === 'dir' ? 'dir' : 'file' };
+  if (item?.title) clean.title = item.title;
+  writeNote(binAbs, [...readNote(binAbs).filter((x) => x.path !== rel), clean]);
+  return dest;
+}
+function binTime(name, abs) {
+  const m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/.exec(name);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`;
+  try { return fs.statSync(abs).mtime.toISOString(); } catch { return ''; }
+}
+const binSource = (name) => /^\d{8}-\d{6}-(sync|conflict)\b/.exec(name)?.[1] ?? 'delete';
+/** Size (hidden files included — they go with the item) and number of visible files. */
+function measure(abs) {
+  let size = 0, files = 0;
+  (function walk(a) {
+    let st;
+    try { st = fs.statSync(a); } catch { return; }
+    if (!st.isDirectory()) { size += st.size; if (!path.basename(a).startsWith('.')) files++; return; }
+    for (const n of fs.readdirSync(a)) walk(path.join(a, n));
+  })(abs);
+  return { size, files };
+}
+/** Trash of the project: { items: [{ id, path, type, title, at, source, size, files }], size } — newest first. */
+export function trashList(root) {
+  const binRoot = path.join(root, TRASH), items = [];
+  let bins = [];
+  try { bins = fs.readdirSync(binRoot, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return { items, size: 0 }; }
+  for (const bin of bins) {
+    const binAbs = path.join(binRoot, bin), at = binTime(bin, binAbs), source = binSource(bin);
+    const add = (rel, abs, st, title) => items.push({ id: `${bin}/${rel}`, path: rel, type: st.isDirectory() ? 'dir' : 'file', title: title || undefined, at, source, ...measure(abs) });
+    const noted = [];
+    for (const x of readNote(binAbs)) {
+      let abs, st;
+      try { abs = resolveIn(binAbs, x.path); st = fs.statSync(abs); } catch { continue; }
+      noted.push(x.path);
+      add(x.path, abs, st, x.title);
+    }
+    // older bins (and anything not noted): every file on its own
+    (function walk(abs, rel) {
+      for (const d of fs.readdirSync(abs, { withFileTypes: true })) {
+        if (d.name.startsWith('.') || (d.isFile() && d.name.endsWith('.title.txt'))) continue;
+        const r = rel ? `${rel}/${d.name}` : d.name, a = path.join(abs, d.name);
+        if (noted.some((p) => p === r || isInside(r, p))) continue;
+        if (d.isDirectory()) { walk(a, r); continue; }
+        let title;
+        try { title = fs.readFileSync(`${a}.title.txt`, 'utf8').trim(); } catch { /* no title */ }
+        add(r, a, fs.statSync(a), title);
+      }
+    })(binAbs, '');
+  }
+  items.sort((a, b) => (b.at > a.at ? 1 : b.at < a.at ? -1 : a.path.localeCompare(b.path)));
+  return { items, size: items.reduce((s, x) => s + x.size, 0) };
+}
+/** An item of the trash by its id "<bin>/<path>". */
+function trashItem(root, id) {
+  const s = String(id ?? ''), i = s.indexOf('/');
+  const bin = s.slice(0, i), rel = s.slice(i + 1);
+  if (i < 1 || !/^[\w-]+$/.test(bin) || !rel) throw bad('Invalid path: {path}', { path: s });
+  const binAbs = path.join(root, TRASH, bin);
+  const abs = resolveIn(binAbs, rel);
+  if (!fs.existsSync(abs)) throw new HubError(404, 'No such item in the trash: {path}', undefined, { path: rel });
+  let title = readNote(binAbs).find((x) => x.path === rel)?.title;
+  if (!title) try { title = fs.readFileSync(`${abs}.title.txt`, 'utf8').trim(); } catch { /* no title */ }
+  return { binAbs, rel, abs, title };
+}
+/** After an item left the bin: forget it, remove emptied folders and the bin itself when nothing is left in it. */
+function forget(item) {
+  const { binAbs, rel, abs } = item;
+  fs.rmSync(`${abs}.title.txt`, { force: true });
+  writeNote(binAbs, readNote(binAbs).filter((x) => x.path !== rel));
+  for (let d = path.dirname(abs); d.startsWith(binAbs + path.sep); d = path.dirname(d)) {
+    try { if (fs.readdirSync(d).length) break; fs.rmdirSync(d); } catch { break; }
+  }
+  try { if (!fs.readdirSync(binAbs).length) fs.rmdirSync(binAbs); } catch { /* already gone */ }
+  try { const b = path.dirname(binAbs); if (!fs.readdirSync(b).length) fs.rmdirSync(b); } catch { /* already gone */ }
+}
+/**
+ * Restore to where it was. Missing folders on the way are created; the place is taken — a free name next to it
+ * (name_2.md). The title goes back into .kb.json. Links are not rewritten: they pointed to this path all along.
+ */
+export function trashRestore(root, id) {
+  const item = trashItem(root, id);
+  const parentRel = dirname(item.rel);
+  const parentAbs = resolveIn(root, parentRel);
+  if (fs.existsSync(parentAbs) && !fs.statSync(parentAbs).isDirectory()) throw new HubError(409, 'Already exists: {path}', undefined, { path: parentRel });
+  fs.mkdirSync(parentAbs, { recursive: true });
+  const name0 = basename(item.rel), dot = fs.statSync(item.abs).isDirectory() ? -1 : name0.lastIndexOf('.');
+  const st = dot > 0 ? name0.slice(0, dot) : name0, ext = dot > 0 ? name0.slice(dot) : '';
+  const name = `${uniqueSlug(st, (s) => fs.existsSync(path.join(parentAbs, s + ext)))}${ext}`;
+  fs.renameSync(item.abs, path.join(parentAbs, name));
+  const man = readManifest(parentAbs);
+  if (item.title && !fs.statSync(path.join(parentAbs, name)).isDirectory()) man.titles[name] = item.title;
+  if (man.order.length && !man.order.includes(name)) man.order.push(name);
+  writeManifest(parentAbs, man);
+  forget(item);
+  return { path: parentRel ? `${parentRel}/${name}` : name, renamed: name !== name0 };
+}
+const PREVIEW_TEXT = new Set(['.md', '.json', '.canvas', '.txt', '.csv', '.yaml', '.yml']);
+const PREVIEW_IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
+/**
+ * Look inside the trash: id — an item or a file inside a deleted folder ("<bin>/<path>"). A folder → its visible files
+ * ({ kind: 'dir', files: [{ id, path, size }] }, up to 500); a file → as GET /api/sync/preview: md, text (up to 256 KB),
+ * an image with its data (the trash is hidden, /files does not serve it; up to 15 MB), others — the size.
+ */
+export function trashPreview(root, id) {
+  const item = trashItem(root, id);
+  const st = fs.statSync(item.abs);
+  if (st.isDirectory()) {
+    const files = [];
+    (function walk(abs, rel) {
+      for (const d of fs.readdirSync(abs, { withFileTypes: true }).sort((a, b) => collator.compare(a.name, b.name))) {
+        if (files.length >= 500 || d.name.startsWith('.')) continue;
+        const r = rel ? `${rel}/${d.name}` : d.name, a = path.join(abs, d.name);
+        if (d.isDirectory()) walk(a, r);
+        else files.push({ id: `${id}/${r}`, path: r, size: fs.statSync(a).size });
+      }
+    })(item.abs, '');
+    return { path: item.rel, kind: 'dir', files };
+  }
+  const ext = path.extname(item.abs).toLowerCase(), size = st.size;
+  if (PREVIEW_IMAGES[ext] && size <= 15 * 1024 * 1024) return { path: item.rel, kind: 'image', size, src: `data:${PREVIEW_IMAGES[ext]};base64,${fs.readFileSync(item.abs).toString('base64')}` };
+  if (!PREVIEW_TEXT.has(ext)) return { path: item.rel, kind: 'binary', size };
+  const max = 256 * 1024, fd = fs.openSync(item.abs, 'r'), buf = Buffer.alloc(Math.min(size, max));
+  try { fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
+  const content = buf.toString('utf8').replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+  return { path: item.rel, kind: ext === '.md' ? 'md' : 'text', size, content, truncated: size > max };
+}
+/** Delete forever: ids — list of item ids. */
+export function trashDelete(root, ids) {
+  if (!Array.isArray(ids)) throw bad('No path given.');
+  let removed = 0;
+  for (const id of ids) {
+    const item = trashItem(root, id);
+    fs.rmSync(item.abs, { recursive: true, force: true });
+    forget(item);
+    removed++;
+  }
+  return { removed };
+}
+/** Empty the trash: the whole .mdhub_trash folder. */
+export function trashEmpty(root) {
+  const { items, size } = trashList(root);
+  fs.rmSync(path.join(root, TRASH), { recursive: true, force: true });
+  return { removed: items.length, size };
 }

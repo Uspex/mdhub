@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { HubError } from './store.mjs';
+import { HubError, trashDest, readManifest } from './store.mjs';
 import { tr, trSrv } from './i18n.mjs';
 
 export const TRASH = '.mdhub_trash';
@@ -71,12 +71,11 @@ function writeAtomic(abs, buf) {
   fs.writeFileSync(tmp, buf);
   fs.renameSync(tmp, abs);
 }
-const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
-function trashFile(root, rel, tag) {
+// title — for the trash window; by default the one in the folder's .kb.json at the moment
+function trashFile(root, rel, tag, title) {
   const abs = syncPath(root, rel);
-  const dest = path.join(root, TRASH, `${stamp()}-${tag}`, ...rel.split('/'));
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.renameSync(abs, dest);
+  title ??= readManifest(path.dirname(abs)).titles[path.basename(abs)];
+  fs.renameSync(abs, trashDest(root, rel, tag, { path: rel, type: 'file', title }));
   // do not leave emptied folders behind the file
   for (let d = path.dirname(abs); d.startsWith(root + path.sep); d = path.dirname(d)) {
     try { if (fs.readdirSync(d).length) break; fs.rmdirSync(d); } catch { break; }
@@ -412,11 +411,12 @@ export function createSyncClient(settings, deps) {
     if (!p || !st?.pending?.length) return { deleted: 0, kept: 0 };
     const pick = new Set(Array.isArray(paths) && paths.length ? paths : st.pending.map((x) => x.path));
     let deleted = 0, kept = 0;
+    const titleOf = new Map(st.pending.map((x) => [x.path, x.title]));
     for (const { path: rel } of st.pending.filter((x) => pick.has(x.path))) {
       let abs;
       try { abs = syncPath(p.root, rel); } catch { continue; }
       const cur = currentHash(abs), base = st.base[rel] ?? null;
-      if (action === 'delete' && cur !== null && cur === base) { trashFile(p.root, rel, 'sync'); deleted++; }
+      if (action === 'delete' && cur !== null && cur === base) { trashFile(p.root, rel, 'sync', titleOf.get(rel)); deleted++; }
       else kept++;
       delete st.base[rel]; // kept or edited: local only now → the next sync sends it to the server
     }
@@ -467,12 +467,12 @@ export function createSyncClient(settings, deps) {
       let out = content.replace(/\r\n?/g, '\n');
       if (/\r\n/.test(text)) out = out.replace(/\n/g, '\r\n');
       if (text.startsWith('\uFEFF')) out = '\uFEFF' + out;
-      if (mine.length) trashFile(p.root, c.path, 'conflict');
+      if (mine.length) trashFile(p.root, c.path, 'conflict', c.title);
       writeAtomic(abs, Buffer.from(out, 'utf8'));
       if (hasCopy) trashFile(p.root, c.copy, 'conflict');
     } else if (action === 'theirs') {
       if (!hasCopy) throw new HubError(409, 'The server version is no longer on disk: {path}', undefined, { path: c.copy });
-      if (fs.existsSync(abs)) trashFile(p.root, c.path, 'conflict');
+      if (fs.existsSync(abs)) trashFile(p.root, c.path, 'conflict', c.title);
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       fs.renameSync(copyAbs, abs);
     } else if (action === 'mine' && hasCopy) trashFile(p.root, c.copy, 'conflict');

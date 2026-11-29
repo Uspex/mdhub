@@ -112,4 +112,18 @@ export default {
   'Not transferred: {n}. {first}': 'Не перенесено: {n}. {first}',
   'some are visible only with «Show all files»': 'часть видна только в режиме «Показывать все файлы»',
   'Transferred {n} files': ['Перенесён {n} файл', 'Перенесено {n} файла', 'Перенесено {n} файлов'],
+  // trash (task 36)
+  'Trash': 'Корзина',
+  'Trash…': 'Корзина…',
+  'Trash — {title}': 'Корзина — {title}',
+  'Restore': 'Восстановить',
+  'Restored: {path}': 'Восстановлено: {path}',
+  'Restored under a new name: {path}': 'Восстановлено под новым именем: {path}',
+  'Forever?': 'Навсегда?',
+  'Empty trash': 'Очистить корзину',
+  'Delete everything forever?': 'Удалить всё навсегда?',
+  'The trash is empty.': 'Корзина пуста.',
+  'sync': 'синхронизация',
+  'conflict': 'конфликт',
+  'The folder is empty': 'Папка пуста',
 };

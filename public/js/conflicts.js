@@ -16,7 +16,7 @@ const note = (text) => h('div', { class: 'del-note', text });
 /** A file from GET /api/sync/preview → nodes: md formatted, text as is, an image, others — the size. */
 export function previewNodes(f, id, rel) {
   const size = note(sizeText(f.size) + (f.truncated ? ` · ${t('shown in part')}` : ''));
-  if (f.kind === 'image') return [h('img', { class: 'del-img', alt: rel, src: fileUrl(id, rel) }), size];
+  if (f.kind === 'image') return [h('img', { class: 'del-img', alt: rel, src: f.src ?? fileUrl(id, rel) }), size]; // src — data from the trash
   if (f.kind === 'binary') return [note(`${t('No preview for this file type')} · ${sizeText(f.size)}`)];
   if (!f.content.trim()) return [note(t('The file is empty'))];
   if (f.kind === 'md') return [renderMarkdown(f.content), size];
