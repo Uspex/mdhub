@@ -94,6 +94,13 @@ export default {
   'server version': 'версия с сервера',
   'Conflicts': 'Конфликты',
   'Server deletions': 'Удалено на сервере',
+
+  // projects created on the server and not on this PC yet
+  'New projects on the server': 'Новые проекты на сервере',
+  "Don't offer": 'Не предлагать',
+  'Add…': 'Добавить…',
+  'Add project': 'Добавить проект',
+  'The project «{title}» is added: the files come with the first sync.': 'Проект «{title}» добавлен: файлы придут с первой сверкой.',
   '… {n} same lines': ['… {n} одинаковая строка', '… {n} одинаковые строки', '… {n} одинаковых строк'],
   'Take PC': 'Взять ПК',
   'Take server': 'Взять сервер',

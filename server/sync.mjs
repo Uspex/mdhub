@@ -202,6 +202,9 @@ export function createSyncClient(settings, deps) {
   const live = {};           // id → { state: 'idle'|'running'|'error', error }
   let server = null;         // mdhub version on the server: { version, build, at }
   let serverAt = 0;
+  let remoteList = null;     // projects on the server: [{ id, title }] (null — not fetched yet)
+  let remoteAt = 0;
+  const remotesFile = path.join(settings.data, 'sync-remotes.json'); // server projects: hidden and already offered
 
   const stateFile = (id) => path.join(dir, `${id}.json`);
   function loadState(id) { try { return JSON.parse(fs.readFileSync(stateFile(id), 'utf8')); } catch { return null; } }
@@ -228,6 +231,38 @@ export function createSyncClient(settings, deps) {
     serverAt = Date.now();
     try { const r = await call('GET', '/sync/v1/info'); server = { version: r.version, build: r.build, at: new Date().toISOString() }; }
     catch (e) { if (e.status === 404) server = { version: null, build: null, at: new Date().toISOString() }; }
+  }
+
+  /** Server projects — at most once a minute: the PC offers to add the ones no local project is linked to. */
+  async function remoteInfo(force = false) {
+    if (!force && Date.now() - remoteAt < 60000) return;
+    remoteAt = Date.now();
+    try { remoteList = (await call('GET', '/sync/v1/projects')).projects ?? []; } catch { /* offline — keep the last list */ }
+  }
+  // data/sync-remotes.json: { ignored: [...] } — server projects the owner chose not to add,
+  // { offered: [...] } — the ones the window has already offered (it pops up once per project)
+  function loadRemotes() {
+    try { const r = JSON.parse(fs.readFileSync(remotesFile, 'utf8')); return { ignored: r.ignored ?? [], offered: r.offered ?? [] }; }
+    catch { return { ignored: [], offered: [] }; }
+  }
+  function saveRemotes(r) {
+    fs.mkdirSync(path.dirname(remotesFile), { recursive: true });
+    fs.writeFileSync(remotesFile, JSON.stringify(r, null, 1) + '\n');
+  }
+  /** Server projects not linked to any local project and not hidden by the owner; offered — the window has shown it. */
+  function freshRemotes() {
+    if (!remoteList) return [];
+    const linked = new Set(deps.projects().map((p) => p.sync).filter(Boolean)), r = loadRemotes();
+    const ignored = new Set(r.ignored), offered = new Set(r.offered);
+    return remoteList.filter((x) => !linked.has(x.id) && !ignored.has(x.id)).map(({ id, title }) => ({ id, title, offered: offered.has(id) }));
+  }
+  /** kind 'ignored' — do not offer these server projects again; 'offered' — the window has shown them. */
+  function markRemotes(kind, ids) {
+    ids = (Array.isArray(ids) ? ids : [ids]).map((x) => String(x ?? '')).filter(Boolean);
+    if (!ids.length) throw new HubError(400, 'No project.');
+    const r = loadRemotes();
+    r[kind] = [...new Set([...r[kind], ...ids])];
+    saveRemotes(r);
   }
 
   async function syncProject(p) {
@@ -366,7 +401,7 @@ export function createSyncClient(settings, deps) {
   }
   function start() {
     if (!enabled) return;
-    const tick = () => { for (const p of deps.projects()) if (p.sync) run(p.id); };
+    const tick = () => { remoteInfo(); for (const p of deps.projects()) if (p.sync) run(p.id); };
     setTimeout(tick, 1000);
     setInterval(tick, settings.syncInterval * 1000).unref?.();
   }
@@ -382,7 +417,8 @@ export function createSyncClient(settings, deps) {
         conflicts: st?.conflicts ?? [], skipped: st?.skipped ?? [], pending: st?.pending ?? [],
       };
     }
-    return { enabled, url: settings.syncUrl, interval: settings.syncInterval, projects, self: deps.self?.() ?? null, server };
+    return { enabled, url: settings.syncUrl, interval: settings.syncInterval, projects, self: deps.self?.() ?? null, server,
+      fresh: enabled ? freshRemotes() : [], projectsDir: settings.projectsDir };
   }
   function errorText(req, l, st) {
     if (l?.error) return tr(req, l.error, l.params);
@@ -390,7 +426,8 @@ export function createSyncClient(settings, deps) {
   }
   async function remotes(req) {
     if (!enabled) throw new HubError(400, 'Sync is not configured: set MDHUB_SYNC_URL and MDHUB_SYNC_TOKEN in .env.');
-    try { return await call('GET', '/sync/v1/projects'); } catch (e) { throw new HubError(502, 'Sync server: {error}', undefined, { error: tr(req, e.message, e.params) }); }
+    try { const r = await call('GET', '/sync/v1/projects'); remoteList = r.projects ?? []; remoteAt = Date.now(); return r; }
+    catch (e) { throw new HubError(502, 'Sync server: {error}', undefined, { error: tr(req, e.message, e.params) }); }
   }
   function link(id, remote) {
     deps.setRemote(id, remote || null);
@@ -488,5 +525,5 @@ export function createSyncClient(settings, deps) {
     st.conflicts = rel ? st.conflicts.filter((c) => c.path !== rel && c.copy !== rel) : [];
     saveState(id, st);
   }
-  return { enabled, start, run, soon, status, remotes, link, dismiss, resolveDeletions, resolveConflict, preview };
+  return { enabled, start, run, soon, status, remotes, link, ignoreRemote: (id) => markRemotes('ignored', id), offeredRemotes: (ids) => markRemotes('offered', ids), dismiss, resolveDeletions, resolveConflict, preview };
 }

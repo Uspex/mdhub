@@ -238,6 +238,23 @@ try {
   assert.equal((await req(VPS, 'GET', '/api/tree?project=old_notes')).status, 200);
   step('server: a new project is a folder <projects>/<slug>: the slug from the title (a taken one gets a number) or given; an existing folder is connected; a path from the browser is ignored, a bad slug — 400');
 
+  // ---------- a project created on the server shows up on the PC: add it (folder + link) or hide it ----------
+  await req(PC, 'GET', '/api/sync/remotes'); // the PC asks the server list once a minute; here — at once
+  let ps = (await req(PC, 'GET', '/api/sync/status')).data;
+  assert.deepEqual(ps.fresh.map((r) => r.id).sort(), ['moy_proekt', 'moy_proekt_2', 'old_notes'], JSON.stringify(ps.fresh));
+  const adoptDir = path.join(PC.dir, 'adopted', 'old_notes');
+  const ad = await req(PC, 'POST', '/api/sync/adopt', { remote: 'old_notes', title: 'Old notes', root: adoptDir });
+  assert.equal(ad.status, 200, JSON.stringify(ad.data));
+  assert.ok(!ad.data.fresh.some((r) => r.id === 'old_notes'));
+  assert.equal(ad.data.projects[ad.data.project].remote, 'old_notes');
+  for (let i = 0; i < 40 && !fs.existsSync(path.join(adoptDir, 'a.md')); i++) await sleep(150);
+  assert.equal(fs.readFileSync(path.join(adoptDir, 'a.md'), 'utf8'), '# A\n');
+  assert.equal((await req(PC, 'POST', '/api/sync/adopt', { remote: 'nope', title: 'X', root: path.join(PC.dir, 'nope') })).status, 404);
+  assert.ok(!fs.existsSync(path.join(PC.dir, 'nope')));
+  ps = (await req(PC, 'POST', '/api/sync/ignore', { remote: 'moy_proekt_2' })).data;
+  assert.deepEqual(ps.fresh.map((r) => r.id), ['moy_proekt']);
+  step('a project created on the server is offered on the PC: "add" makes a local folder, links it and brings the files; "don\'t offer" hides it');
+
   // ---------- the session survives a restart, a password change resets it ----------
   assert.equal((await req(VPS, 'GET', '/api/projects')).status, 200);
   await stop(VPS);

@@ -17,7 +17,7 @@ function open(dialog, onClose) {
 }
 
 /**
- * Form. fields: [{name, label, value, hint, placeholder, type}]; onInput(values, inputs, changedName) — link fields.
+ * Form. fields: [{name, label, value, hint, placeholder, type, browse}]; onInput(values, inputs, changedName) — link fields.
  * submit(values) may throw — the error is shown in the dialog and the dialog stays open.
  */
 export function formDialog({ title, fields, okLabel = t('Done'), onInput, submit, danger, focus }) {
@@ -34,6 +34,12 @@ export function formDialog({ title, fields, okLabel = t('Done'), onInput, submit
           ? h('select', { onchange: oninput }, f.options.map((o) => h('option', { value: o.value, text: o.label, selected: o.value === f.value ? '' : null })))
           : h('input', { type: f.type || 'text', value: f.value ?? '', placeholder: f.placeholder, spellcheck: 'false', autocomplete: 'off', oninput });
       hints[f.name] = h('div', { class: 'hint', text: f.hint ?? '' });
+      // browse: async () → value | null — a «Browse…» button next to the field (a folder from the system dialog)
+      if (f.browse) {
+        const pick = async () => { try { const v = await f.browse(); if (v) { inputs[f.name].value = v; oninput(); } } catch (ex) { err.textContent = ex.message; } };
+        return h('div', { class: 'field' }, f.label,
+          h('div', { class: 'field-row' }, inputs[f.name], h('button', { class: 'tb', type: 'button', text: t('Browse…'), onclick: pick })), hints[f.name]);
+      }
       // a row of cards is not a field: inside <label> a click on a card would also «click» the first card
       return h(f.choices ? 'div' : 'label', { class: f.choices ? 'field' : null }, f.label, inputs[f.name], hints[f.name]);
     }), err);

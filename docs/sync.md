@@ -17,6 +17,12 @@ the server and carries changes both ways.
 3. Restart MDhub on the PC, open the project → sync icon in the header → **Привязать к проекту на сервере…** (Link to a
    server project) → choose the project.
 
+A project created on the server (on the phone or in the browser) that no project on the PC is linked to shows up on the PC
+by itself within a minute: the **New projects on the server** window pops up once, and after that the project waits in
+the project list under **On the server**. **Add…** (or a click in the list) asks for a title and a folder (default —
+`projects\<id>` next to `.env`, `MDHUB_PROJECTS_DIR`), connects it and links it; the first sync brings the files. **Don't
+offer** (in the list — **Edit projects** → «×») hides that project for good (`data/sync-remotes.json`).
+
 The first sync uploads the files; after that MDhub syncs every 10 s (`MDHUB_SYNC_INTERVAL`) and one second after an edit.
 
 `MDHUB_SYNC_TOKEN` is the token only: in `MDHUB_SYNC_TOKENS=pc:abc…` on the server, `pc` is the device name and `abc…` the

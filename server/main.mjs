@@ -151,6 +151,16 @@ const routes = {
   'GET /api/sync/status': (q, b, req) => sync.status(req),
   'GET /api/sync/remotes': (q, b, req) => sync.remotes(req),
   'POST /api/sync/link': (q, b, req) => { projectRoot(b.project); sync.link(b.project, b.remote); return sync.status(req); },
+  // a project created on the server (phone, web) and not on this PC yet: a local folder + link, the first sync brings the files
+  'POST /api/sync/adopt': async (q, b, req) => {
+    const remote = String(b.remote ?? '');
+    if (!(await sync.remotes(req)).projects.some((r) => r.id === remote)) throw new HubError(404, 'Project not found: {id}', undefined, { id: remote });
+    const p = addProject({ title: b.title, root: b.root, create: true });
+    sync.link(p.id, remote);
+    return { project: p.id, ...sync.status(req) };
+  },
+  'POST /api/sync/ignore': (q, b, req) => { sync.ignoreRemote(b.remote); return sync.status(req); },
+  'POST /api/sync/offered': (q, b, req) => { sync.offeredRemotes(b.remotes); return sync.status(req); },
   'POST /api/sync/now': async (q, b, req) => { await sync.run(b.project); return sync.status(req); },
   'POST /api/sync/dismiss': (q, b, req) => { sync.dismiss(b.project, b.path); return sync.status(req); },
   'POST /api/sync/conflict': async (q, b, req) => { projectRoot(b.project); await sync.resolveConflict(b.project, b.path, b.action, b.content); return sync.status(req); },

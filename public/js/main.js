@@ -17,7 +17,7 @@ import { openSettings, applySettings, prefs, setPref, useOwnSpell } from './sett
 import { slugify, isSlug } from './shared/slug.js';
 import { dirname, basename, stem, isInside, normalize } from './shared/paths.js';
 import { linkTo, folderToc, webHref } from './shared/links.js';
-import './sync.js'; // sync indicator and logout (server mode)
+import { serverProjects, adoptFresh, ignoreFresh } from './sync.js'; // sync indicator and logout (server mode); server projects not on this PC
 import { t, tn, lang, applyDom } from './i18n.js';
 import { askLanguageOnce } from './langpick.js';
 
@@ -163,6 +163,7 @@ const projectMenu = createProjectMenu($('#btn-projects'), {
   projects: () => S.projects, current: () => S.project,
   select: (id) => loadProject(id).catch(fail), open: newProject, server: CONFIG.mode === 'server',
   rename: renameProject, remove: removeProject, copy: (p) => copy(p.root),
+  remote: serverProjects, adopt: adoptFresh, ignore: ignoreFresh,
   version: () => versionLabel,
 });
 // version at the bottom of the project list; refreshed on every list open (a build bumps the number without a restart)
@@ -893,7 +894,7 @@ setInterval(poll, POLL_MS);
 if (narrow()) showTree(false);
 
 // for agent checks from the page console
-window.__mdhub = { state: S, tab, tree, editorKind, openFile, save, poll };
+window.__mdhub = { state: S, tab, tree, editorKind, openFile, save, poll, loadProjects };
 
 // MDhub window for Windows: ?project=&file= — open a file (how the window opens from Explorer); files for an already open
 // window are queued by the server in /api/inbox; the window takes them when brought to front and every few seconds. Only the

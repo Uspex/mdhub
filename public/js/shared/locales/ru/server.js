@@ -30,6 +30,7 @@ export default {
 
   // main.mjs — projects, requests, login
   'Project not found: {id}': 'Проект не найден: {id}',
+  'No project.': 'Не указан проект.',
   'Project not found.': 'Проект не найден.',
   'The project folder is unavailable: {path}': 'Папка проекта недоступна: {path}',
   'The project folder is unavailable.': 'Папка проекта недоступна.',

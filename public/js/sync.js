@@ -3,7 +3,7 @@
 // The status is fetched from the server every 5 s.
 import { h, $, toast, showMenu } from './dom.js';
 import { api } from './api.js';
-import { openOverlay } from './dialogs.js';
+import { openOverlay, formDialog } from './dialogs.js';
 import { compareBuilds } from './shared/version.js';
 import { t, lang } from './i18n.js';
 import { conflictDialog, previewNodes, fileRow } from './conflicts.js';
@@ -57,6 +57,7 @@ async function refresh() {
   renderSigns();
   askDeletions();
   askConflicts();
+  askFresh();
 }
 
 // ---------- decisions: files deleted on the server and conflicts ----------
@@ -113,6 +114,55 @@ function askDeletions(force = false) {
   const close = openOverlay(dialog, () => markSeen('del', id, keys));
   if (rows.length === 1) show(list[0].path, rows[0]);
   del.focus();
+}
+
+/**
+ * Projects created on the server (phone, web) that no project on this PC is linked to: the window pops up only once for
+ * each (the server remembers it — offered), after that they wait in the project list under «On the server».
+ * «Add…» — a local folder linked to it (the first sync brings the files), «Don't offer» — hidden for good.
+ */
+const freshList = () => (config?.sync ? status?.fresh ?? [] : []);
+/** Server projects not on this PC — for the project list. */
+export const serverProjects = () => freshList();
+let offering = false;
+function askFresh() {
+  const list = freshList().filter((r) => !r.offered);
+  if (!list.length || offering || dlg?.isConnected || !$('#overlay').hidden) return;
+  offering = true;
+  api.syncOffered(list.map((r) => r.id)).then((st) => { status = st; }).catch(() => {}).finally(() => { offering = false; });
+  const btn = (cls, label, run) => h('button', { class: `tb ${cls}`, type: 'button', text: label, onclick: () => { close(true); run?.(); } });
+  const rows = list.map((r) => h('li', { class: 'del-row fresh-row' },
+    h('span', { class: 'fresh-name' }, h('span', { class: 'del-title', text: r.title || r.id }), h('span', { class: 'del-path', text: r.id })),
+    btn('', t("Don't offer"), () => ignoreFresh(r)),
+    btn('accent', t('Add…'), () => adoptFresh(r))));
+  const dialog = h('div', { class: 'dialog del-dialog' },
+    h('h2', { text: t('New projects on the server') }),
+    h('div', { class: 'body' }, h('ul', { class: 'del-list' }, rows)),
+    h('div', { class: 'btns' }, btn('', t('Later'))));
+  dlg = dialog;
+  const close = openOverlay(dialog, () => {});
+  rows[0]?.querySelector('.accent')?.focus();
+}
+export async function ignoreFresh(r) {
+  try { status = await api.syncIgnore(r.id); } catch (e) { toast(e.message, true); }
+}
+export async function adoptFresh(r) {
+  const dir = status?.projectsDir ?? '', sep = dir.includes('\\') ? '\\' : '/';
+  const browse = config?.pickFolder ? async () => (await api.pickFolder())?.path ?? null : null;
+  const res = await formDialog({
+    title: t('Add project'), okLabel: t('Add'),
+    fields: [{ name: 'title', label: t('Title'), value: r.title || r.id },
+      { name: 'root', label: t('Documents folder'), value: dir ? `${dir}${sep}${r.id}` : '', browse }],
+    submit: async (v) => {
+      if (!v.title) throw new Error(t('Enter a title.'));
+      return api.syncAdopt(r.id, v.title, v.root);
+    },
+  });
+  if (!res) return;
+  status = res;
+  render();
+  try { await hub().loadProjects?.(res.project); } catch (e) { toast(e.message, true); }
+  toast(t('The project «{title}» is added: the files come with the first sync.', { title: r.title || r.id }));
 }
 
 /** Conflicts: the window with the differences (conflicts.js); focus — the file to show first, merge — open its manual merge. */

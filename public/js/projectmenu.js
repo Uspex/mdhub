@@ -20,7 +20,8 @@ function color(id) {
 const badge = (p, cls = '') => h('span', { class: `pbadge ${cls}`, style: `background:${color(p.id)}`, text: initials(p.title) });
 
 /**
- * btn — the header button; cb: projects(), current(), select(id), open(), rename(p), copy(p), remove(p).
+ * btn — the header button; cb: projects(), current(), select(id), open(), rename(p), copy(p), remove(p);
+ * remote() — server projects not on this PC ([{ id, title }], the «On the server» section), adopt(r), ignore(r).
  * rename and remove return a promise; after them the list reopens in edit mode.
  */
 export function createProjectMenu(btn, cb) {
@@ -48,10 +49,21 @@ export function createProjectMenu(btn, cb) {
     } else r.onclick = () => { close(); if (!cur) cb.select(p.id); };
     return r;
   }
+  // a server project not on this PC: a click — add it (folder + link); in edit mode «×» — don't offer it again
+  function remoteRow(r) {
+    const el2 = h('div', { class: 'pm-proj remote', 'data-tip': editing ? null : t('Add to this PC') },
+      badge({ id: r.id, title: r.title || r.id }), h('span', { class: 'pm-text' },
+        h('span', { class: 'pm-title', text: r.title || r.id }), h('span', { class: 'pm-path', text: r.id })));
+    if (editing) {
+      el2.append(h('span', { class: 'pm-acts' }, h('button', { class: 'mini-btn danger', text: '×', 'data-tip': t("Don't offer"),
+        onclick: async (e) => { e.stopPropagation(); close(); await cb.ignore(r); show(true); } })));
+    } else el2.onclick = () => { close(); cb.adopt(r); };
+    return el2;
+  }
   function show(edit = false) {
     close();
     editing = edit;
-    const list = cb.projects();
+    const list = cb.projects(), remote = cb.remote?.() ?? [];
     el = h('div', { class: `pmenu${editing ? ' editing' : ''}` },
       // on a server there is no folder to open — a new project is created in the server's projects folder
       cb.server ? item('', 'dir-plus', t('New project…'), () => { close(); cb.open(); })
@@ -60,6 +72,7 @@ export function createProjectMenu(btn, cb) {
       h('div', { class: 'pm-head', text: t('Projects') }),
       list.length ? h('div', { class: 'pm-list' }, list.map(row))
         : h('div', { class: 'pm-empty', text: cb.server ? t('The list is empty — create a project with «New project…».') : t('The list is empty — add a folder with «Open…».') }),
+      remote.length ? [h('div', { class: 'pm-head', text: t('On the server') }), h('div', { class: 'pm-list' }, remote.map(remoteRow))] : null,
       h('div', { class: 'sep' }),
       editing ? item('pm-edit', 'check', t('Done'), () => show(false))
         : item('pm-edit', 'edit', t('Edit projects'), () => show(true)),
