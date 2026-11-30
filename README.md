@@ -19,6 +19,7 @@ subscription. So I built MDhub.
 
 - **Text formatting.** The toolbar has headings, emphasis, lists, task checkboxes and links. The «Разметка» (Markdown)
   button shows the raw Markdown.
+- **Document outline.** A panel on the right lists the document headings; click one to jump to it.
 - **Tables.** Edit the contents of a Markdown table right in its cells.
 - **Images.** Paste an image from the clipboard or drag it into the document. The image file is saved in the project
   folder.

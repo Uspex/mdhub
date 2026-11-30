@@ -8,6 +8,7 @@ import { createJsonTab } from './jsonview.js';
 import { createCanvasTab } from './canvasview.js';
 import { itemsFromDrop, itemsFromFiles, transferDialog } from './transfer.js';
 import { createFindPanel } from './findpanel.js';
+import { createOutline } from './outlinepanel.js';
 import { openTrash } from './trash.js';
 import { locate } from './shared/search.js';
 import { createProjectMenu } from './projectmenu.js';
@@ -53,6 +54,28 @@ const isJson = (path) => /\.json$/i.test(path);
 const isCanvas = (path) => /\.canvas$/i.test(path);
 /** The active tab if it is a Markdown document (not an image, JSON or a canvas): links, tables and the table of contents go into it. */
 const docTab = () => { const x = tab(); return isDocTab(x) ? x : null; };
+// ---------- document outline: the panel to the right of the editor (outlinepanel.js), on — mdhub:outline ----------
+let outlineOn = innerWidth > 760 && localStorage.getItem('mdhub:outline') === 'shown'; // on a phone it would cover the text at start
+let outlineT = 0;
+const outlinePanel = createOutline($('#outline'), {
+  goto: (it) => { const x = docTab(); if (!x) return; if (innerWidth <= 760) setOutline(false); x.ed.goto(it.from); },
+  close: () => { setOutline(false); tab()?.ed.focus(); },
+});
+function setOutline(on) {
+  outlineOn = on;
+  localStorage.setItem('mdhub:outline', on ? 'shown' : 'hidden');
+  renderOutline();
+  renderStatus(); // the toolbar button
+}
+function renderOutline() {
+  clearTimeout(outlineT); outlineT = 0;
+  const x = docTab(), on = outlineOn && !!x;
+  $('#app').classList.toggle('with-outline', on);
+  if (on) outlinePanel.show(x.ed.value, x.ed.topLine ?? x.ed.caretInfo.line);
+}
+/** Typing and scrolling: the panel catches up a moment later, not on every key or scroll step. */
+const outlineSoon = () => { if (!outlineT) outlineT = setTimeout(renderOutline, 80); };
+$('#editors').addEventListener('scroll', () => { if (outlineOn) outlineSoon(); }, true);
 const tabIcon = (path) => (isImage(path) ? 'img' : isJson(path) ? 'json' : isCanvas(path) ? 'canvas' : 'md');
 const projectTitle = () => S.projects.find((p) => p.id === S.project)?.title ?? '';
 const fail = (e) => toast(e.message, true);
@@ -192,7 +215,7 @@ function renderTabs() {
   $('#empty').hidden = !!S.active;
   $('#toolbar').hidden = !S.active || !isDocTab(tab()); // image, JSON and canvas tabs have their own toolbars
   tree.setTabs(S.tabs.map((x) => x.path), S.active, S.tabs.filter((x) => x.dirty).map((x) => x.path));
-  renderNotice(); renderStatus(); saveSession();
+  renderNotice(); renderStatus(); renderOutline(); saveSession();
 }
 const narrow = () => innerWidth <= 760;
 function showTree(on) { $('#app').classList.toggle('no-tree', !on); }
@@ -383,7 +406,7 @@ function renderStatus() {
   cr.hidden = !x;
   if (!x) { cr.replaceChildren(); el.replaceChildren(...statusExtra(), h('span', { text: S.project ? tn(tree.files().length, '{n} file', '{n} files') : '' })); return; }
   const img = isImgTab(x), c = x.ed.caretInfo;
-  if (isDocTab(x)) toolbar.update(c);
+  if (isDocTab(x)) { toolbar.update(c); if (outlineOn) outlineSoon(); }
   if (cr.firstChild?.dataset.tip !== x.path || cr.dataset.rev !== S.rev) {
     cr.dataset.rev = S.rev;
     // next to the path — copy the file address from the project root (like «Скопировать путь» (Copy path) in the tree menu)
@@ -780,6 +803,7 @@ const toolbar = buildToolbar($('#toolbar'), (name, ...args) => tab()?.ed.cmd(nam
       d?.ed.focus();
     },
   } : null,
+  outline: { shown: () => outlineOn, toggle: () => setOutline(!outlineOn) },
   marks: editorKind === 'codemirror' ? {
     shown: () => !hideMarks,
     toggle: () => { hideMarks = !hideMarks; localStorage.setItem('mdhub:marks', hideMarks ? 'hidden' : 'shown'); for (const x of S.tabs) x.ed.setMarks(hideMarks); tab()?.ed.focus(); },

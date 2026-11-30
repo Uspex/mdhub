@@ -134,6 +134,18 @@ input, select, button, textarea { font-family: inherit; font-size: inherit; colo
 .mini-btn.on { color: var(--accent); background: var(--accent-bg); }
 #center { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; background: var(--bg0); border: 1px solid var(--line); border-radius: var(--island); overflow: hidden; }
 
+/* ---------- document outline: headings of the open document, on the right ---------- */
+#outline { display: none; width: 260px; flex: 0 0 auto; border: 1px solid var(--line); border-radius: var(--island); }
+#app.with-outline #outline { display: flex; }
+#outline .panel-title { height: 36px; }
+.ol-list { padding: 0 8px 40px; user-select: none; }
+.ol-row { padding: 4px 8px 4px 10px; margin-bottom: 1px; border-radius: var(--radius); cursor: pointer; color: var(--text-dim); font-size: 12.5px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ol-row.l1 { color: var(--text); font-weight: 600; }
+.ol-row.l2 { color: var(--text); }
+.ol-row:hover { background: var(--hover); color: var(--text-hi); }
+.ol-row.cur { background: var(--bg3); color: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.ol-empty { padding: 8px 10px; color: var(--text-faint); }
+
 /* ---------- tree: rows with rounded highlight, folder arrow on the right ---------- */
 #tree { padding: 2px 8px 40px; user-select: none; }
 .row { display: flex; align-items: center; gap: 7px; height: 26px; margin-bottom: 1px; padding-right: 6px; border-radius: var(--radius); cursor: pointer; white-space: nowrap; position: relative; color: var(--text); }
@@ -712,6 +724,9 @@ s.tglyph { text-decoration-thickness: 1.5px; }
   .tbox { width: 32px; height: 32px; }
   .tbtn, .tstyle { height: 34px; }
   #left { position: absolute; z-index: 20; top: 0; bottom: 0; left: 0; width: min(88vw, 340px); border-radius: 0 var(--island) var(--island) 0; box-shadow: 6px 0 18px rgba(0, 0, 0, 0.5); }
+  /* the outline slides over the text from the right; a heading click closes it (main.js) */
+  #outline { position: absolute; z-index: 20; top: 0; bottom: 0; right: 0; width: min(80vw, 300px); border-radius: var(--island) 0 0 var(--island); box-shadow: -6px 0 18px rgba(0, 0, 0, 0.5); }
+  .ol-row { padding-top: 9px; padding-bottom: 9px; font-size: 14px; }
   /* backdrop under the open structure panel: clicking it closes the panel (main.js) */
   #app:not(.no-tree) #main::after { content: ""; position: absolute; inset: 0; z-index: 15; background: rgba(0, 0, 0, 0.45); }
   /* tab at the left edge: open the structure panel by click or by swiping right */

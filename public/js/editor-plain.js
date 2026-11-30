@@ -82,6 +82,14 @@ export function createEditor(text, hooks) {
       const line = area.value.slice(0, from).split('\n').length, lh = parseFloat(getComputedStyle(area).lineHeight) || 20;
       area.scrollTop = Math.max(0, (line - 1) * lh - area.clientHeight / 2);
     },
+    /** Outline: the caret to the end of the line at pos, that line near the top. */
+    goto(pos) {
+      const end = area.value.indexOf('\n', pos);
+      area.focus();
+      area.setSelectionRange(end < 0 ? area.value.length : end, end < 0 ? area.value.length : end);
+      const line = area.value.slice(0, pos).split('\n').length, lh = parseFloat(getComputedStyle(area).lineHeight) || 20;
+      area.scrollTop = Math.max(0, (line - 2) * lh);
+    },
     get selectedText() { const s = area.value.slice(area.selectionStart, area.selectionEnd); return s.includes('\n') ? '' : s; },
     cmd(name, ...args) { if (!unwrapActive(f, name, args)) commands[name](f, ...args); },
     linkInfo() { return linkInfo(f); },

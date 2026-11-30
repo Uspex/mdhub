@@ -1,5 +1,6 @@
 // Editor toolbar: a row of groups — an icon in a rounded square, insert buttons also get a label; on the left a line style
-// picker (plain text / headings) in a frame, on the right the «Разметка» (Markdown) toggle. CSS hides labels when cramped.
+// picker (plain text / headings) in a frame, on the right icons only: «Орфография» (Spelling), «Разметка» (Markdown) and the
+// document outline panel. CSS hides labels when cramped.
 import { h } from './dom.js';
 import { t } from './i18n.js';
 
@@ -18,6 +19,7 @@ const ICONS = {
   indentLess: ['M4 5.5h16M11 10h9M11 14h9M4 18.5h16', 'M7 9l-3 3 3 3'],
   hr: ['M3.5 12h17', 'M8 6.5h8M8 17.5h8'],
   spell: ['M3.5 16.5 7 7.5l3.5 9M4.8 13.3h4.4', 'M13 13.5l2.6 2.6L21 10'],
+  outline: ['M4 4.5h16a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z', 'M14.5 4.5v15', 'M6 8.5h5.5M7.5 12h4M7.5 15.5h4'],
   marks: ['M3 6h18v12H3z', 'M6.5 15V9l2.5 3 2.5-3v6', 'M16.5 9v6M14.5 13l2 2 2-2'],
   chev: 'M6.5 9.5 12 15l5.5-5.5',
   // JSON tab (jsonview.js)
@@ -107,17 +109,20 @@ export function buildToolbar(el, run, special) {
   addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
   addEventListener('resize', closeMenu);
 
-  const marks = special.marks ? btn('marks', t('Markdown: show the source text as is — markup symbols, tables and images as text'), () => {
-    special.marks.toggle(); showMarks();
-  }, t('Markdown'), 'keep') : null;
+  const marks = special.marks ? btn('marks', t('Markdown'), () => { special.marks.toggle(); showMarks(); }) : null;
   const showMarks = () => { const on = special.marks.shown(); marks.classList.toggle('on', on); marks.setAttribute('aria-pressed', String(on)); };
   if (marks) showMarks();
   // spell check with Windows dictionaries (MDhub on PC only) — the same setting as in «Настройки» (Settings): lit = on
   const spell = special.spell ? btn('spell', t('Spell check'), async () => {
     spell.disabled = true;
     try { await special.spell.toggle(); } finally { spell.disabled = false; showSpell(); }
-  }, t('Spelling'), 'l2') : null;
+  }) : null;
   const showSpell = () => { if (!spell) return; const on = special.spell.shown(); spell.classList.toggle('cur', on); spell.setAttribute('aria-pressed', String(on)); };
+
+  // the document outline panel on the right (main.js)
+  const outlineBtn = btn('outline', t('Document outline'), () => { special.outline.toggle(); showOutline(); });
+  const showOutline = () => { const on = special.outline.shown(); outlineBtn.classList.toggle('on', on); outlineBtn.setAttribute('aria-pressed', String(on)); };
+  showOutline();
 
   const indentBtn = (more) => { const b = btn(more ? 'indentMore' : 'indentLess', more ? t('Increase indent (Tab)') : t('Decrease indent (Shift+Tab)'), () => run('indent', more)); b.disabled = true; return b; };
   const indentLess = indentBtn(false), indentMore = indentBtn(true);
@@ -141,7 +146,7 @@ export function buildToolbar(el, run, special) {
       block(btn('table', t('Table'), special.table, t('Table'), 'l2')),
       block(btn('toc', t('Folder contents: a list of links to its files'), special.toc, t('Contents'), 'l2')),
       block(btn('hr', t('Horizontal line'), () => run('hr'), t('Line'), 'l2'))),
-    spell || marks ? group('end', spell, marks) : null,
+    group('end', spell, marks, outlineBtn),
   );
   // on a phone the toolbar is one scrolling row (app.css); arrows at the edges show there are more buttons past the edge,
   // and scroll it. Visible only when there is more to scroll that way; on PC the toolbar wraps — no arrows.
@@ -170,6 +175,7 @@ export function buildToolbar(el, run, special) {
     indentLess.disabled = !!c.cell || !c.indent?.less;
     if (c.cell) closeMenu();
     showSpell();
+    showOutline();
   };
   update();
   return { update };

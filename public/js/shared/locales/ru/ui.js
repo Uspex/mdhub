@@ -8,7 +8,6 @@ export default {
   'Heading 3': 'Заголовок 3',
   'Text': 'Текст',
   'Line style: plain text or heading': 'Стиль строки: обычный текст или заголовок',
-  'Markdown: show the source text as is — markup symbols, tables and images as text': 'Разметка: показать исходный текст как есть — значки разметки, таблицы и картинки текстом',
   'Markdown': 'Разметка',
   'B': 'Ж',
   'I': 'К',
@@ -34,6 +33,11 @@ export default {
   'Line': 'Линия',
   'More buttons': 'Ещё кнопки',
   'Back to the start of the toolbar': 'Назад к началу панели',
+  'Document outline': 'Содержание документа',
+
+  // outlinepanel.js
+  'No headings': 'Нет заголовков',
+  'Hide the outline': 'Скрыть содержание',
 
   // findpanel.js
   'Find in project': 'Найти в проекте',

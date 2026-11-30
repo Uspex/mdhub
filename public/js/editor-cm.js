@@ -1011,6 +1011,17 @@ export function createEditor(text, hooks) {
       view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }), userEvent: 'select' });
       focusView();
     },
+    /** Outline: the caret to the end of the line at pos, that line scrolled to the top. */
+    goto(pos) {
+      const line = view.state.doc.lineAt(Math.min(pos, view.state.doc.length));
+      view.dispatch({ selection: { anchor: line.to }, effects: EditorView.scrollIntoView(line.from, { y: 'start', yMargin: 24 }), userEvent: 'select' });
+      focusView();
+    },
+    /** The first line visible at the top of the editor (1-based) — the current section in the outline. */
+    get topLine() {
+      const y = view.scrollDOM.getBoundingClientRect().top - view.documentTop + 32;
+      return view.state.doc.lineAt(view.lineBlockAtHeight(Math.max(0, y)).from).number;
+    },
     /** The selected text as a single line (filled into the project search); otherwise empty. */
     get selectedText() { const { from, to } = view.state.selection.main; const s = view.state.sliceDoc(from, to); return s.includes('\n') ? '' : s; },
     /** Return focus to where work was going on: into a table cell if it was being edited, otherwise into the text. */

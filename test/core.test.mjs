@@ -10,6 +10,7 @@ import { findLinks, rewriteLinks, folderToc } from '../public/js/shared/links.js
 import * as store from '../server/store.mjs';
 import { tr } from '../server/i18n.mjs';
 import { searchDocs, locate, fold } from '../public/js/shared/search.js';
+import { outline, plainHeading, sectionAt } from '../public/js/shared/outline.js';
 
 test('slug: transliteration, lower case, underscores', () => {
   assert.equal(slugify('Основной цикл'), 'osnovnoy_tsikl');
@@ -612,4 +613,28 @@ test('canvas shapes: every shape has a path inside its box, the outline inset, g
   assert.equal(S.shapePath('rect', 100, 50, 2), 'M2,2L98,2L98,48L2,48Z');
   assert.equal(S.shapePath('nope', 100, 50), S.shapePath('rect', 100, 50), 'unknown kind — a rectangle');
   assert.deepEqual(S.defaultSize('ellipse'), { w: 140, h: 140 });
+});
+
+test('outline: headings with positions, frontmatter and code skipped', () => {
+  const text = [
+    '---', 'title: x', '# not a heading', '---', // 0-3
+    '# Main **title**', '', // 4-5
+    'Text', '', '## Section [link](a.md)', // 6-8
+    '```', '# in code', '```', // 9-11
+    'Setext one', '===', '', // 12-14
+    'List:', '- item', '---', '', // 15-18
+    'Para line', 'second', '---', // 19-21
+    '***', '#', '###### Deep ##', // 22-24
+  ].join('\n');
+  const items = outline(text);
+  assert.deepEqual(items.map((x) => [x.level, x.text, x.line]), [
+    [1, 'Main title', 5], [2, 'Section link', 9], [1, 'Setext one', 13], [2, 'Para line second', 20], [6, 'Deep', 25],
+  ]);
+  for (const x of items) assert.equal(text.slice(x.from).split('\n')[0].length > 0, true);
+  assert.equal(text.slice(items[1].from, items[1].from + 2), '##');
+  assert.equal(outline('a\r\n# B\r\n').at(0).from, 3, 'CRLF');
+  assert.equal(plainHeading('`code` and [[file|Name]] \#'), 'code and Name #');
+  assert.equal(sectionAt(items, 1), -1);
+  assert.equal(sectionAt(items, 10), 1);
+  assert.equal(sectionAt(items, 99), 4);
 });
