@@ -199,7 +199,9 @@ const routes = {
   'POST /api/create': touched((q, b) => store.create(projectRoot(b.project), b.dir ?? '', b)),
   'POST /api/title': touched((q, b) => { store.setTitle(projectRoot(b.project), b.path, b.title); return {}; }),
   'POST /api/order': touched((q, b) => { store.setOrder(projectRoot(b.project), b.dir ?? '', b.order); return {}; }),
-  'POST /api/move': touched((q, b) => store.move(projectRoot(b.project), b.from, b.toDir ?? '', { slug: b.slug, order: b.order })),
+  'POST /api/move': touched((q, b) => store.move(projectRoot(b.project), b.from, b.toDir ?? '', { slug: b.slug, order: b.order, free: !!b.free })),
+  'POST /api/copy': touched((q, b) => store.copy(projectRoot(b.project), b.from, b.toDir ?? '', { title: b.title, order: b.order })),
+  'POST /api/favorites': touched((q, b) => store.setFavorites(projectRoot(b.project), b.paths)),
   'POST /api/delete': touched((q, b) => store.remove(projectRoot(b.project), b.path)),
   // project trash (task 36): list, restore — back to its place, delete forever, empty
   'GET /api/trash': (q) => store.trashList(projectRoot(q.project)),

@@ -49,8 +49,9 @@ export function readManifest(dirAbs) {
       title: typeof m.title === 'string' && m.title ? m.title : undefined,
       order: Array.isArray(m.order) ? m.order.filter((x) => typeof x === 'string') : [],
       titles: m.titles && typeof m.titles === 'object' ? Object.fromEntries(Object.entries(m.titles).filter(([, v]) => typeof v === 'string' && v)) : {},
+      favorites: Array.isArray(m.favorites) ? m.favorites.filter((x) => typeof x === 'string' && x) : [],
     };
-  } catch { return { title: undefined, order: [], titles: {} }; }
+  } catch { return { title: undefined, order: [], titles: {}, favorites: [] }; }
 }
 function writeAtomic(abs, data) {
   const tmp = `${abs}.${process.pid}.tmp`;
@@ -63,12 +64,41 @@ export function writeManifest(dirAbs, m) {
   const order = [...new Set(m.order)].filter((n) => names.has(n));
   const titles = {};
   for (const n of [...order, ...Object.keys(m.titles).sort()]) if (m.titles[n] && names.has(n) && !(n in titles)) titles[n] = m.titles[n];
+  const favorites = liveFavorites(dirAbs, m.favorites);
   const out = {};
   if (m.title) out.title = m.title;
   if (order.length) out.order = order;
   if (Object.keys(titles).length) out.titles = titles;
+  if (favorites.length) out.favorites = favorites;
   if (!Object.keys(out).length) { fs.rmSync(file, { force: true }); return; }
   writeAtomic(file, JSON.stringify(out, null, 2) + '\n');
+}
+
+// ---------- favorites: paths from the project root in the root .kb.json («favorites») ----------
+const favOk = (p) => typeof p === 'string' && !!p && !p.split('/').some((x) => !x || x === '..' || x.startsWith('.'));
+/** Favorites that exist on disk, without repeats. */
+function liveFavorites(dirAbs, list = []) {
+  const seen = new Set();
+  return list.filter((p) => favOk(p) && !seen.has(p) && seen.add(p) && fs.existsSync(path.join(dirAbs, ...p.split('/'))));
+}
+export function setFavorites(root, list) {
+  if (!Array.isArray(list)) throw bad('No list given.');
+  const man = readManifest(root);
+  man.favorites = list.filter(favOk);
+  writeManifest(root, man);
+  return { favorites: liveFavorites(root, readManifest(root).favorites) };
+}
+/** After a move: favorites at «from» or inside it get the new path. */
+function moveFavorites(root, from, to) {
+  const man = readManifest(root);
+  const next = man.favorites.map((p) => (isInside(p, from) ? to + p.slice(from.length) : p));
+  if (next.some((p, i) => p !== man.favorites[i])) { man.favorites = next; writeManifest(root, man); }
+  return man.favorites;
+}
+/** After a deletion: the root manifest drops favorites that are gone. */
+function pruneFavorites(root) {
+  const man = readManifest(root);
+  if (liveFavorites(root, man.favorites).length !== man.favorites.length) writeManifest(root, man);
 }
 
 // ---------- tree ----------
@@ -112,6 +142,8 @@ function scan(root, rel, all) {
 }
 export function tree(root, { all = false } = {}) {
   const node = scan(root, '', all).node;
+  const favorites = liveFavorites(root, readManifest(root).favorites);
+  if (favorites.length) node.favorites = favorites;
   return { tree: node, rev: hashOf(Buffer.from(JSON.stringify(node))) };
 }
 
@@ -332,7 +364,11 @@ function allDocs(root, rel = '', acc = [], test = isMd) {
  * file cards in canvases (task 34) get the new path.
  * order — the full order of names in the target folder after the move (optional).
  */
-export function move(root, from, toDir, { slug, order } = {}) {
+/**
+ * free — the name is taken in toDir: instead of an error take «<name>_2», «_3»… (task 42, a cut pasted onto a duplicate).
+ * In order the moved item may be null — then exactly that place is its (the target may hold an item of the same name).
+ */
+export function move(root, from, toDir, { slug, order, free = false } = {}) {
   const fromAbs = resolveIn(root, from);
   if (!from || !fs.existsSync(fromAbs)) throw new HubError(404, 'No such item: {path}', undefined, { path: from });
   const isDir = fs.statSync(fromAbs).isDirectory();
@@ -344,11 +380,20 @@ export function move(root, from, toDir, { slug, order } = {}) {
     if (!isSlug(slug)) throw bad('Slug: only lowercase Latin letters, digits and "_".');
     name = isDir ? slug : `${slug}${extOf(oldName)}`;
   }
-  const to = toDir ? `${toDir}/${name}` : name;
+  let to = toDir ? `${toDir}/${name}` : name;
   const sameDir = dirname(from) === toDir;
+  const placed = (o) => (o.includes(null) ? o.map((n) => (n === null ? name : n)) : o.map((n) => (n === oldName ? name : n)));
   if (to !== from) {
     const others = fs.readdirSync(toDirAbs).filter((n) => !(sameDir && n === oldName));
-    if (others.some((n) => stem(n).toLowerCase() === stem(name).toLowerCase())) throw new HubError(409, 'The name "{name}" is already taken in the target folder.', undefined, { name: stem(name) });
+    const taken = new Set(others.map((n) => stem(n).toLowerCase()));
+    if (taken.has(stem(name).toLowerCase())) {
+      if (!free) throw new HubError(409, 'The name "{name}" is already taken in the target folder.', { taken: stem(name) }, { name: stem(name) });
+      const base = stem(name).replace(/_d+$/, ''), ext = name.slice(stem(name).length);
+      let i = 2;
+      while (taken.has(`${base}_${i}`.toLowerCase())) i++;
+      name = `${base}_${i}${ext}`;
+      to = toDir ? `${toDir}/${name}` : name;
+    }
 
     // texts are read before the move and written after it — already at the new paths
     const docs = allDocs(root).map((p) => ({ old: p, text: fs.readFileSync(path.join(root, ...p.split('/')), 'utf8') }));
@@ -358,6 +403,9 @@ export function move(root, from, toDir, { slug, order } = {}) {
     const title = oldMan.titles[oldName];
 
     fs.renameSync(fromAbs, path.join(toDirAbs, name));
+    // favorites get the new path; the root manifest read before the move must not write the old ones back
+    const favorites = moveFavorites(root, from, to);
+    if (path.resolve(oldParentAbs) === path.resolve(root)) oldMan.favorites = favorites;
 
     let rewritten = 0;
     for (const d of docs) {
@@ -374,7 +422,7 @@ export function move(root, from, toDir, { slug, order } = {}) {
     if (sameDir) {
       if (title) { delete oldMan.titles[oldName]; oldMan.titles[name] = title; }
       oldMan.order = oldMan.order.map((n) => (n === oldName ? name : n));
-      if (order) oldMan.order = order.map((n) => (n === oldName ? name : n));
+      if (order) oldMan.order = placed(order);
       writeManifest(oldParentAbs, oldMan);
     } else {
       delete oldMan.titles[oldName];
@@ -382,14 +430,66 @@ export function move(root, from, toDir, { slug, order } = {}) {
       writeManifest(oldParentAbs, oldMan);
       const newMan = readManifest(toDirAbs);
       if (title) newMan.titles[name] = title;
-      if (order) newMan.order = order.map((n) => (n === oldName ? name : n));
+      if (order) newMan.order = placed(order);
       else if (newMan.order.length) newMan.order.push(name);
       writeManifest(toDirAbs, newMan);
     }
     return { path: to, rewritten };
   }
-  if (order) setOrder(root, toDir, order);
+  if (order) setOrder(root, toDir, placed(order));
   return { path: to, rewritten: 0 };
+}
+
+// ---------- copying (task 42) ----------
+/**
+ * Copy a document or a folder (with everything inside) into toDir. The name stays; taken — «<name>_2», «_3»…
+ * Links in the copied md are rewritten as on a move of the whole copy: to files inside it — to their copies, to the rest
+ * — from the new place; file cards of copied canvases — the same. Titles go along; title — a new title of the copy.
+ * order — names of toDir in the new order, the copy's place — null (optional; without it the copy goes to the end).
+ */
+export function copy(root, from, toDir, { title, order } = {}) {
+  const fromAbs = resolveIn(root, from);
+  if (!from || !fs.existsSync(fromAbs)) throw new HubError(404, 'No such item: {path}', undefined, { path: from });
+  const isDir = fs.statSync(fromAbs).isDirectory();
+  if (!isDir && !isDoc(basename(from))) throw bad('Only documents and folders are copied.');
+  const toDirAbs = dirOf(root, toDir);
+  if (isDir && isInside(toDir, from)) throw bad('A folder cannot be copied into itself.');
+  const oldName = basename(from), ext = isDir ? '' : oldName.slice(stem(oldName).length);
+  const taken = new Set(fs.readdirSync(toDirAbs).map((n) => stem(n).toLowerCase()));
+  let name = oldName;
+  if (taken.has(stem(oldName).toLowerCase())) {
+    const base = stem(oldName).replace(/_\d+$/, '');
+    let i = 2;
+    while (taken.has(`${base}_${i}`.toLowerCase())) i++;
+    name = `${base}_${i}${ext}`;
+  }
+  const to = toDir ? `${toDir}/${name}` : name, toAbs = path.join(toDirAbs, name);
+  fs.cpSync(fromAbs, toAbs, { recursive: true, errorOnExist: true, force: false });
+
+  const inCopy = (test) => (isDir ? allDocs(root, to, [], test) : test(name) ? [to] : []);
+  const read = (p) => fs.readFileSync(path.join(root, ...p.split('/')), 'utf8');
+  let rewritten = 0;
+  for (const now of inCopy(isMd)) {
+    const next = rewriteLinks(read(now), from + now.slice(to.length), now, from, to);
+    if (next != null) { writeAtomic(path.join(root, ...now.split('/')), next); rewritten++; }
+  }
+  for (const now of inCopy((n) => /\.canvas$/i.test(n))) {
+    const next = rewriteFilePaths(read(now), from, to);
+    if (next != null) { writeAtomic(path.join(root, ...now.split('/')), next); rewritten++; }
+  }
+
+  const man = readManifest(toDirAbs);
+  if (isDir) {
+    if (title) { const own = readManifest(toAbs); own.title = String(title).trim(); writeManifest(toAbs, own); }
+  } else {
+    const srcTitle = readManifest(path.dirname(fromAbs)).titles[oldName];
+    const t = title ? String(title).trim() : srcTitle;
+    if (t) man.titles[name] = t;
+  }
+  if (Array.isArray(order)) man.order = order.map((n) => (n === null ? name : n)).filter((n) => typeof n === 'string');
+  else if (man.order.length) man.order.push(name);
+  writeManifest(toDirAbs, man);
+  return { path: to, rewritten };
 }
 
 // ---------- deletion: into the project trash ----------
@@ -404,6 +504,7 @@ export function remove(root, rel) {
   delete man.titles[name];
   man.order = man.order.filter((n) => n !== name);
   writeManifest(parentAbs, man);
+  pruneFavorites(root);
   return { trashed: path.relative(root, dest).split(path.sep).join('/') };
 }
 

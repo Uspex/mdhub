@@ -149,12 +149,14 @@ export function mergeManifests(localBuf, remoteBuf, baseBuf = null) {
   const l = parse(localBuf), r = parse(remoteBuf), b = baseBuf ? parse(baseBuf) : {};
   const pick = (lv, rv, bv) => (lv === rv ? lv : lv === bv ? rv : rv === bv ? lv : lv ?? rv);
   const arr = (x) => (Array.isArray(x) ? x.filter((v) => typeof v === 'string') : []);
-  const lo = arr(l.order), ro = arr(r.order), bo = arr(b.order);
   const eq = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
-  let order;
-  if (eq(lo, bo)) order = ro;
-  else if (eq(ro, bo)) order = lo;
-  else order = [...lo.filter((n) => !(bo.includes(n) && !ro.includes(n))), ...ro.filter((n) => !lo.includes(n) && !bo.includes(n))];
+  const list = (key) => {
+    const lo = arr(l[key]), ro = arr(r[key]), bo = arr(b[key]);
+    if (eq(lo, bo)) return ro;
+    if (eq(ro, bo)) return lo;
+    return [...lo.filter((n) => !(bo.includes(n) && !ro.includes(n))), ...ro.filter((n) => !lo.includes(n) && !bo.includes(n))];
+  };
+  const order = list('order'), favorites = list('favorites'); // favorites — root .kb.json only, merged like the order
   const obj = (x) => (x && typeof x === 'object' ? x : {});
   const lt = obj(l.titles), rt = obj(r.titles), bt = obj(b.titles);
   const titles = {};
@@ -167,6 +169,7 @@ export function mergeManifests(localBuf, remoteBuf, baseBuf = null) {
   if (title) out.title = title;
   if (order.length) out.order = [...new Set(order)];
   if (Object.keys(titles).length) out.titles = titles;
+  if (favorites.length) out.favorites = [...new Set(favorites)];
   return Buffer.from(JSON.stringify(out, null, 2) + '\n');
 }
 

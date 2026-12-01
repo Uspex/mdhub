@@ -38,6 +38,10 @@ test('sync: three-way merge of .kb.json', () => {
   assert.equal(JSON.parse(mergeManifests(j({ titles: { 'a.md': 'X' } }), j({ titles: { 'a.md': 'Y' } }), base)).titles['a.md'], 'X');
   assert.deepEqual(JSON.parse(mergeManifests(j({ order: ['a.md'] }), j({ order: ['b.md', 'a.md'] }))).order, ['a.md', 'b.md']);
   assert.deepEqual(JSON.parse(mergeManifests(Buffer.from('broken'), j({ order: ['c.md'] }))).order, ['c.md']);
+  // favorites (root .kb.json) merge like the order: added on the PC, removed on the server — both kept
+  const fb = j({ favorites: ['a.md', 'b.md'] });
+  assert.deepEqual(JSON.parse(mergeManifests(j({ favorites: ['a.md', 'b.md', 'c.md'] }), j({ favorites: ['b.md'] }), fb)).favorites, ['b.md', 'c.md']);
+  assert.equal(JSON.parse(mergeManifests(j({ favorites: ['a.md'] }), j({}), j({ favorites: ['a.md'] }))).favorites, undefined);
 });
 
 test('sync: copy name on conflict', () => {

@@ -25,6 +25,9 @@ export default {
   'The name "{name}" is already taken in this folder.': 'Имя «{name}» в этой папке занято.',
   'No such item: {path}': 'Нет такого элемента: {path}',
   'No order given.': 'Порядок не задан.',
+  'No list given.': 'Список не задан.',
+  'Only documents and folders are copied.': 'Копируются только документы и папки.',
+  'A folder cannot be copied into itself.': 'Папку нельзя скопировать в саму себя.',
   'A folder cannot be moved into itself.': 'Папку нельзя переместить внутрь неё самой.',
   'The name "{name}" is already taken in the target folder.': 'Имя «{name}» в целевой папке занято.',
 

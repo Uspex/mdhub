@@ -22,12 +22,13 @@ export function toast(text, isError = false) {
 
 let menuEl = null;
 export function closeMenu() { menuEl?.remove(); menuEl = null; }
-/** items: [{label, run, danger}] or '-' for a separator. */
+/** items: [{label, run, danger, icon}] or '-' for a separator; icon — an .ico class (e.g. 'star') before the label. */
 export function showMenu(x, y, items) {
   closeMenu();
   menuEl = h('div', { class: 'menu' }, items.map((it) => (it === '-' ? h('div', { class: 'sep' })
     : !it.run ? h('div', { class: `info${it.warn ? ' warn' : ''}`, text: it.label }) // info line, not a button
-      : h('div', { class: `item${it.danger ? ' danger' : ''}`, text: it.label, onclick: () => { closeMenu(); it.run(); } }))));
+      : h('div', { class: `item${it.danger ? ' danger' : ''}${it.icon ? ' with-ico' : ''}`, onclick: () => { closeMenu(); it.run(); } },
+        it.icon ? h('span', { class: `ico ${it.icon}` }) : null, it.label))));
   document.body.append(menuEl);
   const r = menuEl.getBoundingClientRect();
   menuEl.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;

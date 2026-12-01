@@ -25,6 +25,7 @@ subscription. So I built MDhub.
   folder.
 - **Folder and file tree.** Reorder sections and give them titles in any language: on disk it is `links_and_images.md`,
   in the tree — «Ссылки и изображения». For new files MDhub suggests a transliterated, lowercase name with underscores.
+  Pin files and folders to **Favorites** above the tree.
 - **JSON files.** `.json` files sit in the tree next to documents and open as a tree, a table (for an array of objects)
   or text with highlighting and error marks. Edits change only the value you edit — indents and key order stay.
 - **Canvases.** `.canvas` files (the open JSON Canvas format) are boards: Markdown cards, project files and images

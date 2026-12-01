@@ -114,6 +114,78 @@ test('storage: move, slug change, order, trash', () => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('copy: file and folder, free name, titles, order, links of the copy', () => {
+  const root = sandbox();
+  const read = (p) => fs.readFileSync(path.join(root, ...p.split('/')), 'utf8');
+  const man = (d) => JSON.parse(fs.readFileSync(path.join(root, ...d.split('/').filter(Boolean), '.kb.json'), 'utf8'));
+  store.setTitle(root, 'design/old_doc.md', 'Документ');
+  fs.writeFileSync(path.join(root, 'design', 'other.md'), '[doc](old_doc.md) ![p](img/p.png)\n');
+  // next to the original: a free name, the given title, the place from order
+  let r = store.copy(root, 'design/old_doc.md', 'design', { title: 'Документ (копия)', order: ['old_doc.md', null, 'other.md'] });
+  assert.equal(r.path, 'design/old_doc_2.md');
+  assert.equal(read('design/old_doc_2.md'), 'Text\r\n[up](../readme.md)\r\n', 'the same folder — links stay');
+  assert.deepEqual(man('design').order, ['old_doc.md', 'old_doc_2.md', 'other.md']);
+  assert.equal(man('design').titles['old_doc_2.md'], 'Документ (копия)');
+  assert.equal(store.copy(root, 'design/old_doc_2.md', 'design').path, 'design/old_doc_3.md', '«_2» is not doubled');
+  // into another folder: the title goes along, links are counted from the new place
+  r = store.copy(root, 'design/other.md', '');
+  assert.equal(read('other.md'), '[doc](design/old_doc.md) ![p](design/img/p.png)\n');
+  assert.equal(read('design/other.md'), '[doc](old_doc.md) ![p](img/p.png)\n', 'the original is untouched');
+  // a folder: everything inside, its .kb.json, links inside — to the copies
+  r = store.copy(root, 'design', '', { title: 'Дизайн (копия)' });
+  assert.equal(r.path, 'design_2');
+  assert.ok(fs.existsSync(path.join(root, 'design_2', 'img', 'p.png')));
+  assert.equal(read('design_2/other.md'), '[doc](old_doc.md) ![p](img/p.png)\n');
+  assert.equal(read('design_2/old_doc.md'), 'Text\r\n[up](../readme.md)\r\n');
+  assert.equal(man('design_2').title, 'Дизайн (копия)');
+  assert.equal(man('design_2').titles['old_doc.md'], 'Документ');
+  assert.equal(read('readme.md'), '[doc](design/old_doc.md)\n', 'links to the original stay');
+  assert.throws(() => store.copy(root, 'design', 'design'), /into itself/);
+  assert.throws(() => store.copy(root, 'design/img/p.png', ''), /Only documents/);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('move onto a taken name: 409 with the name, free — a number is added, null in order — the place of the moved item', () => {
+  const root = sandbox();
+  fs.mkdirSync(path.join(root, 'notes'));
+  fs.writeFileSync(path.join(root, 'notes', 'old_doc.md'), 'x\n');
+  fs.writeFileSync(path.join(root, 'notes', 'old_doc_2.md'), 'y\n');
+  store.setTitle(root, 'design/old_doc.md', 'Документ');
+  assert.throws(() => store.move(root, 'design/old_doc.md', 'notes'), (e) => e.status === 409 && e.extra?.taken === 'old_doc');
+  const r = store.move(root, 'design/old_doc.md', 'notes', { free: true, order: ['old_doc.md', null, 'old_doc_2.md'] });
+  assert.equal(r.path, 'notes/old_doc_3.md');
+  const man = JSON.parse(fs.readFileSync(path.join(root, 'notes', '.kb.json'), 'utf8'));
+  assert.deepEqual(man.order, ['old_doc.md', 'old_doc_3.md', 'old_doc_2.md'], 'null — exactly the place of the moved item');
+  assert.equal(man.titles['old_doc_3.md'], 'Документ');
+  assert.equal(fs.readFileSync(path.join(root, 'readme.md'), 'utf8'), '[doc](notes/old_doc_3.md)\n', 'links follow the new name');
+  assert.equal(fs.readFileSync(path.join(root, 'notes', 'old_doc.md'), 'utf8'), 'x\n', 'the one already there is untouched');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('favorites: in the root .kb.json, follow moves and slug changes, dropped on deletion', () => {
+  const root = sandbox();
+  const man = () => JSON.parse(fs.readFileSync(path.join(root, '.kb.json'), 'utf8'));
+  store.setTitle(root, 'readme.md', 'Читать');
+  assert.deepEqual(store.setFavorites(root, ['design/old_doc.md', 'design', 'readme.md', 'design', 'nope.md', '../x.md', '.kb.json']).favorites,
+    ['design/old_doc.md', 'design', 'readme.md'], 'repeats, missing, outside and hidden paths are dropped');
+  assert.deepEqual(man(), { titles: { 'readme.md': 'Читать' }, favorites: ['design/old_doc.md', 'design', 'readme.md'] });
+  assert.deepEqual(store.tree(root).tree.favorites, ['design/old_doc.md', 'design', 'readme.md']);
+  store.setTitle(root, 'readme.md', 'Прочти');
+  assert.deepEqual(man().favorites, ['design/old_doc.md', 'design', 'readme.md'], 'other root manifest writes keep them');
+  store.move(root, 'design/old_doc.md', 'design', { slug: 'doc' });
+  assert.deepEqual(man().favorites, ['design/doc.md', 'design', 'readme.md'], 'slug change');
+  store.move(root, 'readme.md', 'design', { order: ['readme.md', 'doc.md'] });
+  assert.deepEqual(man().favorites, ['design/doc.md', 'design', 'design/readme.md'], 'a move out of the root, whose manifest was read before it');
+  store.move(root, 'design', '', { slug: 'docs' });
+  assert.deepEqual(man().favorites, ['docs/doc.md', 'docs', 'docs/readme.md'], 'a folder takes its files along');
+  store.remove(root, 'docs/doc.md');
+  assert.deepEqual(man().favorites, ['docs', 'docs/readme.md']);
+  store.setFavorites(root, []);
+  assert.ok(!fs.existsSync(path.join(root, '.kb.json')), 'an empty manifest is not kept');
+  assert.equal(store.tree(root).tree.favorites, undefined);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('trash: list, restore with title, folder as one item, busy name, delete forever, empty, older bins', () => {
   const root = sandbox();
   store.setTitle(root, 'design/old_doc.md', 'Старый документ');

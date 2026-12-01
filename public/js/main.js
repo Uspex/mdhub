@@ -41,10 +41,30 @@ const tree = createTree($('#tree'), {
   open: (node) => (node.type === 'asset' ? openAsset(node) : openFile(node.path)),
   menu: nodeMenu,
   move: moveNode,
-  key: (node, what) => (what === 'rename' ? renameTitle(node) : removeNode(node)),
+  copy: copyNode,
+  key: (node, what) => (what === 'rename' ? renameTitle(node) : what === 'cut' || what === 'copy' ? toClip(what, node)
+    : what === 'paste' ? pasteClip(node) : what === 'unclip' ? setClip(null) : removeNode(node)),
   // files and folders from Explorer: the entries are taken right away, the browser empties dataTransfer after the drop
   dropFiles: (dir, dt) => transferInto(dir, itemsFromDrop(dt)),
-});
+  favorites: saveFavorites,
+}, $('#favs'));
+/** «Избранное» (Favorites): the list goes into the root .kb.json; the tree is reread — the block shows what the server kept. */
+async function saveFavorites(paths) {
+  const project = S.project;
+  try { await api.favorites(project, paths); } catch (e) { fail(e); }
+  if (S.project === project) { S.rev = ''; await refreshTree().catch(fail); }
+}
+function toggleFavorite(node) {
+  const list = tree.favorites();
+  tree.setFavorites(tree.isFavorite(node.path) ? list.filter((p) => p !== node.path) : [...list, node.path]);
+}
+/** Finger: the order of favorites — «Выше» / «Ниже» (Move up / Move down) in the menu of a favorites row. */
+function moveFavorite(node, step) {
+  const list = tree.favorites(), i = list.indexOf(node.path), j = i + step;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  tree.setFavorites(list);
+}
 const tab = (path = S.active) => S.tabs.find((x) => x.path === path);
 const isImgTab = (x) => x?.ed.kind === 'image';
 const isJsonTab = (x) => x?.ed.kind === 'json';
@@ -513,14 +533,86 @@ async function changeSlug(node) {
   tree.select(v.path);
   toast(v.rewritten ? tn(v.rewritten, 'Renamed. Links rewritten in {n} file.', 'Renamed. Links rewritten in {n} files.') : t('Renamed.'));
 }
+/**
+ * order — names of the target folder; the moved item — null (exactly its place). The name is taken in the target folder
+ * (a cut pasted onto a duplicate, a drag, «Переместить в папку…») — MDhub says so and offers the name with a number.
+ */
 async function moveNode(node, toDir, order) {
   try {
     await flushAll();
-    const r = await api.move(S.project, node.path, toDir, { order });
+    let r;
+    try { r = await api.move(S.project, node.path, toDir, { order }); } catch (e) {
+      if (!e.data?.taken) throw e;
+      const dirNode = tree.node(toDir);
+      const taken = new Set((dirNode?.children || []).map((c) => stem(c.name).toLowerCase()));
+      const base = stem(node.name).replace(/_d+$/, ''), ext = node.name.slice(stem(node.name).length);
+      let i = 2;
+      while (taken.has(`${base}_${i}`.toLowerCase())) i++;
+      const named = `${base}_${i}${ext}`;
+      const ok = await confirmDialog({
+        title: t('Name taken'),
+        text: t('«{dir}» already has «{name}». Add a number to the name: {named}?', { dir: toDir ? dirNode?.title ?? toDir : t('Project root'), name: node.name, named }),
+        okLabel: t('Add number'),
+      });
+      if (!ok) { await refreshTree(); return; }
+      r = await api.move(S.project, node.path, toDir, { order, free: true });
+    }
     await afterMove(node.path, r.path);
     tree.select(r.path);
     if (r.rewritten) toast(tn(r.rewritten, 'Links rewritten in {n} file.', 'Links rewritten in {n} files.'));
   } catch (e) { fail(e); await refreshTree(); }
+}
+/**
+ * Copy of a document or a folder (task 42): menu «Дублировать» / «Копировать в папку…» or Ctrl + drag in the tree.
+ * order — names of the target folder, the copy's place — null. A copy next to the original gets «(копия)» in the title.
+ */
+async function copyNode(node, toDir, order) {
+  try {
+    await flushAll();
+    const title = node.titled && dirname(node.path) === toDir ? t('{title} (copy)', { title: node.title }) : undefined;
+    const r = await api.copy(S.project, node.path, toDir, { order, title });
+    await refreshTree();
+    tree.reveal(r.path);
+    toast(t('Copied: {path}', { path: r.path }));
+  } catch (e) { fail(e); await refreshTree(); }
+}
+// ---------- cut / copy / paste in the tree (task 42): menu and Ctrl+X / Ctrl+C / Ctrl+V; the buffer is MDhub's own ----------
+let clip = null; // { op: 'cut' | 'copy', path, project }
+function setClip(v) { clip = v; tree.setCut(v?.op === 'cut' ? v.path : null); }
+/** What lies in the buffer, if it is still in this project's tree. */
+const clipNode = () => (clip && clip.project === S.project ? tree.node(clip.path) ?? null : null);
+function toClip(op, node) {
+  setClip({ op, path: node.path, project: S.project });
+  toast(op === 'cut' ? t('Cut: {title}', { title: node.title }) : t('Copied to clipboard: {title}', { title: node.title }));
+}
+/** Paste next to target: a folder — inside it at the end, a file — after it; null — the selected place of the tree. */
+async function pasteClip(target) {
+  const node = clipNode();
+  if (!node) { setClip(null); return; }
+  if (target === null) { const sel = tree.node(tree.selected); target = sel?.path && sel.type !== 'asset' ? sel : null; }
+  if (clip.op === 'cut' && target?.path === node.path) { setClip(null); return; } // onto itself — stays where it is
+  const dir = target ? (target.type === 'dir' ? target : tree.parent(target.path)) : tree.node('');
+  if (node.type === 'dir' && isInside(dir.path, node.path)) return toast(t('A folder cannot be pasted into itself.'), true);
+  const cut = clip.op === 'cut', item = null; // the item's place — null: the folder may hold one of the same name
+  const order = tree.ordered(dir).filter((n) => !(cut && dirname(node.path) === dir.path && n === node.name));
+  const at = target && target.type !== 'dir' ? order.indexOf(target.name) + 1 : order.length;
+  order.splice(at, 0, item);
+  if (cut) { setClip(null); await moveNode(node, dir.path, order); } else await copyNode(node, dir.path, order);
+}
+/** «Дублировать» (Duplicate): a copy right under the original. */
+function duplicate(node) {
+  const parent = tree.parent(node.path);
+  const order = tree.ordered(parent);
+  order.splice(order.indexOf(node.name) + 1, 0, null);
+  copyNode(node, parent.path, order);
+}
+async function copyToDir(node) {
+  const dirs = [{ title: t('Project root'), path: '' }, ...tree.dirs().map((d) => ({ title: d.title, path: d.path }))]
+    .filter((d) => !(node.type === 'dir' && d.path && isInside(d.path, node.path)));
+  const d = await pickFile({ title: t('Copy "{title}" to folder', { title: node.title }), files: dirs });
+  if (!d) return;
+  const target = tree.node(d.path); // '' — the root
+  await copyNode(node, d.path, [...(target ? tree.ordered(target) : []), null]);
 }
 async function removeNode(node) {
   const isDir = node.type === 'dir';
@@ -563,7 +655,7 @@ async function moveToDir(node) {
   const d = await pickFile({ title: t('Move "{title}" to folder', { title: node.title }), files: dirs });
   if (!d) return;
   const target = tree.node(d.path);
-  await moveNode(node, d.path, [...(target ? tree.ordered(target) : []), node.name]);
+  await moveNode(node, d.path, [...(target ? tree.ordered(target) : []), null]);
 }
 function reorder(node, step) {
   const parent = tree.parent(node.path);
@@ -594,7 +686,7 @@ function openImageUrl(url) {
   try { rel = url.slice(pre.length).split('/').map(decodeURIComponent).join('/'); } catch { return; }
   openFile(rel);
 }
-function nodeMenu(node, x, y) {
+function nodeMenu(node, x, y, { fav = false } = {}) {
   const dir = !node ? '' : node.type === 'dir' ? node.path : dirname(node.path);
   const items = [];
   const allItem = { label: showAll ? t('Show only .md') : t('Show all files'), run: () => setShowAll(!showAll) };
@@ -603,12 +695,32 @@ function nodeMenu(node, x, y) {
     items.push({ label: t('Copy path'), run: () => copy(node.path) }, allItem, '-', { label: t('Move to trash…'), danger: true, run: () => removeNode(node) });
     return showMenu(x, y, items);
   }
-  if (node?.type === 'file') items.push({ label: t('Open'), run: () => openFile(node.path) }, '-');
+  const favItem = node && (tree.isFavorite(node.path)
+    ? { label: t('Remove from favorites'), icon: 'star-fill', run: () => toggleFavorite(node) }
+    : { label: t('Add to favorites'), icon: 'star', run: () => toggleFavorite(node) });
+  if (fav) { // a row of the «Избранное» (Favorites) block
+    if (node.type === 'file') items.push({ label: t('Open'), run: () => openFile(node.path) });
+    else items.push({ label: t('Show in structure'), run: () => { tree.reveal(node.path); } });
+    items.push('-', favItem);
+    if (tree.touch) {
+      const list = tree.favorites(), i = list.indexOf(node.path);
+      if (i > 0) items.push({ label: t('Move up'), run: () => moveFavorite(node, -1) });
+      if (i >= 0 && i < list.length - 1) items.push({ label: t('Move down'), run: () => moveFavorite(node, 1) });
+    }
+    items.push('-', { label: t('Copy path'), run: () => copy(node.path) });
+    return showMenu(x, y, items);
+  }
+  if (node?.type === 'file') items.push({ label: t('Open'), run: () => openFile(node.path) });
+  if (node) items.push(favItem, '-');
   items.push({ label: t('New file…'), run: () => newItem('file', dir) }, { label: t('New folder…'), run: () => newItem('dir', dir) });
   items.push({ label: t('Upload files…'), run: () => pickUpload(dir, false) });
   if (FOLDER_PICK) items.push({ label: t('Upload a folder…'), run: () => pickUpload(dir, true) });
+  if (!node && clipNode()) items.push('-', { label: t('Paste'), run: () => pasteClip(null) });
   if (node) {
     items.push('-', { label: t('Title…'), run: () => renameTitle(node) }, { label: t('Name on disk (slug)…'), run: () => changeSlug(node) });
+    items.push('-', { label: t('Cut'), run: () => toClip('cut', node) }, { label: t('Copy'), run: () => toClip('copy', node) });
+    if (clipNode()) items.push({ label: t('Paste'), run: () => pasteClip(node) });
+    items.push({ label: t('Duplicate'), run: () => duplicate(node) }, { label: t('Copy to folder…'), run: () => copyToDir(node) });
     if (node.type === 'dir') items.push({ label: t('Insert table of contents into document'), run: () => insertToc(node) });
     if (tree.touch) { // no finger drag-and-drop — the same via menu items
       const sibs = tree.parent(node.path)?.children.filter((c) => c.type !== 'asset') || [], i = sibs.indexOf(node);
@@ -722,7 +834,9 @@ async function transferInto(dir, itemsPromise) {
 // Ctrl+V in the tree: files copied in Explorer go into the selected folder
 document.addEventListener('paste', (e) => {
   const files = [...(e.clipboardData?.files || [])];
-  if (!files.length || !$('#tree').contains(document.activeElement)) return;
+  if (!$('#tree').contains(document.activeElement)) return;
+  // no files from Explorer — what was cut or copied in the tree itself (task 42)
+  if (!files.length) { if (clipNode()) { e.preventDefault(); pasteClip(null); } return; }
   e.preventDefault();
   transferInto(tree.currentDir(), Promise.resolve(itemsFromFiles(files)));
 });
@@ -830,6 +944,7 @@ function setLeft(mode) {
   leftMode = mode;
   $('#tree').hidden = mode !== 'tree';
   $('#find').hidden = mode !== 'find';
+  $('#favs').hidden = mode !== 'tree';
   $('#mode-tree').classList.toggle('on', mode === 'tree');
   $('#mode-find').classList.toggle('on', mode === 'find');
   $('#mode-tree').setAttribute('aria-selected', String(mode === 'tree'));
