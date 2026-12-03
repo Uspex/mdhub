@@ -3,14 +3,14 @@
 // images and the file header are shown as widgets. Only the «Разметка» (Markdown) button shows the source text as is.
 import { EditorState, EditorSelection, Compartment, Transaction, Prec, StateField, StateEffect, findClusterBreak } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, dropCursor, highlightActiveLine, placeholder, Decoration, ViewPlugin, WidgetType } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { defaultKeymap, history, historyKeymap, indentWithTab, insertNewlineAndIndent } from '@codemirror/commands';
+import { markdown, markdownLanguage, insertNewlineContinueMarkup } from '@codemirror/lang-markdown';
 import { syntaxHighlighting, HighlightStyle, syntaxTree, ensureSyntaxTree } from '@codemirror/language';
 import { search, searchKeymap } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
 import { h, toast, showMenu } from './dom.js';
 import { t, tn } from './i18n.js';
-import { commands, clipboardImages, linkInfo, markOf, covers, listKinds, listShift } from './mdcommands.js';
+import { commands, clipboardImages, linkInfo, markOf, covers, listKinds, listShift, listShiftEdits } from './mdcommands.js';
 import { parseTable, cellAt } from './mdtable.js';
 import { spellAttr, prefs } from './settings.js';
 import { TableWidget, belowTable } from './editor-table.js';
@@ -381,6 +381,70 @@ function wordLeft(view) {
   const line = state.doc.lineAt(sel.head), pre = linePrefix(state, line);
   return pre.end > pre.start && sel.head === pre.end ? moveTo(view, line.number > 1 ? line.from - 1 : sel.head) : false;
 }
+// ---------- the caret at the edge of bold, italic, strikethrough, code (marks hidden) ----------
+// Right before the hidden closing marks the caret is still inside the formatting: a space typed there breaks the
+// markup («**word **» is not bold), Enter splits the marks. Space and Enter go outside, the «Ж» button there ends
+// the formatting instead of removing it.
+const EDGE_ALL = new Set(['Emphasis', 'StrongEmphasis', 'Strikethrough', 'InlineCode']);
+const EDGE_TEXT = new Set(['Emphasis', 'StrongEmphasis', 'Strikethrough']); // a space inside code is fine
+/** Formatting around pos (inner → outer): { from, to, cs, ce } — cs…ce is the text between the marks. */
+function boxesAround(state, pos, kinds) {
+  const out = [];
+  for (let n = syntaxTree(state).resolveInner(pos, -1); n; n = n.parent) {
+    if (!kinds.has(n.name) || n.from >= pos || n.to <= pos) continue;
+    const a = n.firstChild, b = n.lastChild;
+    if (!a || !b || a === b) continue;
+    out.push({ from: n.from, to: n.to, cs: a.to, ce: b.from });
+  }
+  return out;
+}
+/** The caret right before closing marks — the place after them (and after the closing marks of outer formatting). */
+function exitAfter(state, pos, kinds = EDGE_ALL) {
+  let p = pos;
+  for (const b of boxesAround(state, pos, kinds)) if (b.ce === p) p = b.to;
+  return p;
+}
+/** The caret right after opening marks — the place before them. */
+function exitBefore(state, pos, kinds = EDGE_ALL) {
+  let p = pos;
+  for (const b of boxesAround(state, pos, kinds)) if (b.cs === p) p = b.from;
+  return p;
+}
+/** A space typed at the edge of bold, italic or strikethrough goes outside it: inside it would break the markup. */
+const spaceOutside = EditorView.inputHandler.of((view, from, to, text) => {
+  if (from !== to || !/^[ \u00a0]+$/.test(text)) return false;
+  const sel = single(view.state);
+  if (!sel?.empty || sel.head !== from) return false;
+  let p = exitAfter(view.state, from, EDGE_TEXT);
+  if (p === from) p = exitBefore(view.state, from, EDGE_TEXT);
+  if (p === from) return false;
+  view.dispatch({ changes: { from: p, insert: text }, selection: { anchor: p + text.length }, scrollIntoView: true, userEvent: 'input.type' });
+  return true;
+});
+/**
+ * Enter at the edge of formatting — the line breaks outside it; in the middle of bold, italic or strikethrough — the
+ * formatting is closed before the break and opened again after it, one undo step with the break itself (the regular
+ * Enter of markdown — lists continue).
+ */
+function enterOutOfMarks(view) {
+  const state = view.state, sel = single(state);
+  if (!sel?.empty) return false;
+  const pos = sel.head;
+  let p = exitAfter(state, pos);
+  if (p === pos) p = exitBefore(state, pos);
+  if (p !== pos) { view.dispatch({ selection: { anchor: p } }); return false; }
+  const boxes = boxesAround(state, pos, EDGE_TEXT).filter((b) => b.cs < pos && pos < b.ce);
+  if (!boxes.length) return false;
+  const close = boxes.map((b) => state.sliceDoc(b.ce, b.to)).join('');
+  const open = boxes.slice().reverse().map((b) => state.sliceDoc(b.from, b.cs)).join('');
+  const marks = state.update({ changes: { from: pos, insert: close + open }, selection: { anchor: pos + close.length } });
+  let brk = null;
+  const target = { state: marks.state, dispatch: (tr) => { brk = tr; } };
+  if (!insertNewlineContinueMarkup(target)) insertNewlineAndIndent(target);
+  if (!brk) return false;
+  view.dispatch({ changes: marks.changes.compose(brk.changes), selection: brk.selection ?? brk.state.selection, scrollIntoView: true, userEvent: 'input' });
+  return true;
+}
 /** Enter at the start of a heading: an empty line above it, the heading stays a heading. */
 function enterBeforeHeading(view) {
   const state = view.state, sel = single(state);
@@ -409,7 +473,7 @@ const hiddenKeys = Prec.highest(keymap.of([
   { key: 'ArrowDown', run: intoTableBy(true) }, { key: 'ArrowUp', run: intoTableBy(false) },
   { key: 'Backspace', run: backspace }, { key: 'Delete', run: deleteForward },
   { key: 'ArrowLeft', run: caretLeft }, { key: 'ArrowRight', run: caretRight }, { key: 'Mod-ArrowLeft', run: wordLeft },
-  { key: 'Enter', run: enterBeforeHeading },
+  { key: 'Enter', run: enterOutOfMarks }, { key: 'Enter', run: enterBeforeHeading },
 ]));
 // ---------- Tab in a list ----------
 /** listShift (mdcommands.js) for the selection in the document: lines are 0-based there, 1-based in CodeMirror. */
@@ -422,14 +486,16 @@ function shiftPlan(state, more) {
  * the parent's level (listShift). Not a list — false, the regular Tab takes over.
  */
 const listIndent = (more) => (view) => {
-  const plan = shiftPlan(view.state, more), doc = view.state.doc;
+  const state = view.state, doc = state.doc, sel = state.selection.main;
+  const plan = listShiftEdits((i) => doc.line(i + 1).text, doc.lines, doc.lineAt(sel.from).number - 1, doc.lineAt(sel.to).number - 1, more);
   if (!plan) return false;
-  if (!plan.delta) return true; // swallow Tab anyway — otherwise spaces would be inserted
+  if (!plan.ops.length) return true; // swallow Tab anyway — otherwise spaces would be inserted
   const changes = [];
-  for (let n = plan.first + 1; n <= plan.end + 1; n++) {
-    const l = doc.line(n);
-    if (plan.delta > 0) changes.push({ from: l.from, insert: ' '.repeat(plan.delta) });
-    else changes.push({ from: l.from, to: l.from + Math.min(-plan.delta, /^ */.exec(l.text)[0].length) });
+  for (const op of plan.ops) {
+    const l = doc.line(op.line + 1);
+    if (op.shift > 0) changes.push({ from: l.from, insert: ' '.repeat(op.shift) });
+    else if (op.shift < 0) changes.push({ from: l.from, to: l.from - op.shift });
+    if (op.num) changes.push({ from: l.from + op.num.from, to: l.from + op.num.to, insert: op.num.text }); // ordered lists: numbers
   }
   view.dispatch({ changes, scrollIntoView: true, userEvent: plan.delta > 0 ? 'input.indent' : 'delete.dedent' });
   return true;
@@ -594,7 +660,7 @@ function decorations(hideMarks, hooks) {
     update: (value, tr) => (tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state) ? blockDecorations(tr.state, hooks) : value),
     provide: (f) => EditorView.decorations.from(f),
   });
-  return [inline, blocks, EditorView.atomicRanges.of((view) => view.plugin(inline)?.atomic ?? Decoration.none), hiddenKeys, caretAfterPrefix];
+  return [inline, blocks, EditorView.atomicRanges.of((view) => view.plugin(inline)?.atomic ?? Decoration.none), hiddenKeys, caretAfterPrefix, spaceOutside];
 }
 
 /**
@@ -735,6 +801,13 @@ export function createEditor(text, hooks) {
   function unwrapActive(name, args) {
     const tag = markOf(name, args), x = tag && spansCM(view.state).find((y) => y.tag === tag);
     if (!x) return false;
+    const sel = view.state.selection.main;
+    // the caret at the end of the formatted text: the formatting ends there — typing goes on without it
+    if (x.name !== 'FencedCode' && sel.empty && sel.head === x.to - x.close) {
+      view.dispatch({ selection: { anchor: exitAfter(view.state, sel.head) }, userEvent: 'select' });
+      focusView();
+      return true;
+    }
     if (x.name !== 'FencedCode') { commands.unwrap(field, x); return true; }
     const doc = view.state.doc, a = doc.lineAt(x.from), b = doc.lineAt(x.to);
     const closed = b.number > a.number && /^\s*(`{3,}|~{3,})\s*$/.test(b.text);

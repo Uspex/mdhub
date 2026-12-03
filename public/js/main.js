@@ -1041,6 +1041,13 @@ addEventListener('keydown', (e) => {
   else if (k === ',' || k === 'б') { e.preventDefault(); settings(); } // i18n-ok: keyboard layout key
 });
 addEventListener('keydown', (e) => { if (e.altKey && (e.key.toLowerCase() === 'w' || e.key.toLowerCase() === 'ц') && S.active) { e.preventDefault(); closeTab(S.active); } }); // i18n-ok: keyboard layout key
+// Ctrl+W, Ctrl+F4 — close the tab, not the window. The MDhub window (Edge --app) passes these keys to the page; a regular
+// browser tab keeps Ctrl+W for itself — there it still closes the browser tab. With a dialog open — nothing.
+addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || (e.code !== 'KeyW' && e.key !== 'F4')) return;
+  e.preventDefault();
+  if (!document.querySelector('.dialog') && S.active) closeTab(S.active);
+});
 // a file dropped outside the editor would be opened by the browser instead of mdhub; over the editor we show it is accepted
 for (const type of ['dragover', 'drop']) addEventListener(type, (e) => {
   if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;

@@ -481,6 +481,9 @@ test('formatting under the cursor: toolbar button highlighting and removing form
   g = edit('`foo`', 1, 4);
   assert.equal(unwrapActive(g, 'code', []), true);
   assert.deepEqual(g.out, ['foo', 0, 3], 'the selection stays on the same text');
+  g = edit(line, 7);
+  assert.equal(unwrapActive(g, 'wrap', ['**']), true);
+  assert.deepEqual(g.out, [line, 9, 9], 'an empty caret at the end of bold: the text stays, the caret goes past the closing marks');
   assert.equal(unwrapActive(edit(line, 5), 'wrap', ['*']), false, 'no italics: the command adds them');
   assert.equal(unwrapActive(edit(line, 5), 'list', ['bullet']), false, 'lists are removed by their own command');
 });
@@ -496,7 +499,8 @@ test('list indent: nest under the sibling text, back to the parent, sub-items mo
   assert.deepEqual(r.out, ['- a\n  - b\n- c', 7, 7], 'nested under the text of «- a» (2 spaces), the caret moves with the text');
   assert.deepEqual(r.info, { more: true, less: false });
   r = run('1. a\n2. b', 7, true);
-  assert.equal(r.out[0], '1. a\n   2. b', 'a numbered item — 3 spaces, under the text of «1. a»');
+  assert.equal(r.out[0], '1. a\n   1. b', 'a numbered item — 3 spaces, under the text of «1. a»; a new nested list starts from 1');
+  assert.deepEqual([r.out[1], r.out[2]], [10, 10], 'the caret stays at the same place in the text');
   r = run('- a\n  - b\n    - c\n- d', 9, false);
   assert.deepEqual(r.out, ['- a\n- b\n  - c\n- d', 7, 7], 'out to the parent level, the sub-item goes along; the caret stays after «b»');
   r = run('- a\n- b\n  - c\n- d', 4, true);
@@ -514,6 +518,26 @@ test('list indent: nest under the sibling text, back to the parent, sub-items mo
   assert.equal(r.handled, false); assert.deepEqual(r.info, { more: false, less: false }, 'not a list — nothing');
   r = run('- a\n  - b', 4, false, 4);
   assert.deepEqual(r.out, ['- a\n- b', 4, 4], 'a caret inside the removed indent stays at the start of the line');
+});
+
+test('ordered list shift: numbers of the new nested list, the rest of the old one, back out', async () => {
+  const { commands } = await import('../public/js/mdcommands.js');
+  const run = (value, line, more, lineEnd = line) => {
+    const pos = (n) => value.split('\n').slice(0, n).reduce((s, l) => s + l.length + 1, 0) + 3;
+    const fld = { value, selectionStart: pos(line), selectionEnd: pos(lineEnd), out: null, replace(a, b, text) { this.out = value.slice(0, a) + text + value.slice(b); } };
+    commands.indent(fld, more);
+    return fld.out;
+  };
+  assert.equal(run('1. a\n2. b\n3. c\n4. d', 2, true), '1. a\n2. b\n   1. c\n3. d', 'nested from 1, the rest of the old list goes on');
+  assert.equal(run('1. a\n2. b\n   1. c\n3. d', 3, true), '1. a\n2. b\n   1. c\n   2. d', 'joins the nested list — its next number');
+  assert.equal(run('1. a\n2. b\n   1. c\n   2. d\n3. e', 2, false), '1. a\n2. b\n3. c\n   1. d\n4. e', 'out: the number in the outer list, the following items too; the rest of the nested list starts from 1');
+  assert.equal(run('1. a\n   1. b\n   2. c\n2. d', 1, false, 2), '1. a\n2. b\n3. c\n4. d', 'several items out together');
+  assert.equal(run('5) a\n6) b\n7) c', 1, true), '5) a\n   1) b\n6) c', 'the «)» delimiter and a list not from 1');
+  assert.equal(run('1. a\n2. b\n\n3. c', 1, true), '1. a\n   1. b\n\n2. c', 'a loose list (blank lines between items)');
+  assert.equal(run('1. a\n2. b\n   - x\n3. c', 1, true), '1. a\n   1. b\n      - x\n2. c', 'a sub-list goes along and keeps its markers');
+  assert.equal(run('- a\n- b\n1. c', 1, true), '- a\n  - b\n1. c', 'a bulleted list — no numbers');
+  assert.equal(run('1. a\n2. b\n- c', 1, true), '1. a\n   1. b\n- c', 'another list after it is not touched');
+  assert.equal(run('9. a\n10. b\n11. c', 1, true), '9. a\n   1. b\n10. c', 'two-digit numbers: under the text of «9. a», the next item 10');
 });
 
 test('JSON: parsing with positions, errors with a place, edits change only their own text, formatting', async () => {

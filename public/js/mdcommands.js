@@ -48,6 +48,98 @@ export function listShift(line, count, first, last, more) {
   }
   return { first, end, delta: target - item.ind };
 }
+// ---------- numbers of ordered lists on a shift ----------
+// In markdown a nested ordered list starts with the number of its first item: «3.» moved under «2.» shows «3.». So a
+// shift renumbers: the list the items came to (a new nested one — from 1) and the rest of the list they left.
+const OL = /^( *)(\d{1,9})([.)])(?= |$)/;
+/**
+ * listShift plus the edits of each line: { first, end, delta, ops: [{ line, shift, num: { from, to, text } | null }] } —
+ * shift — spaces added (< 0 — removed) at the line start, num — the new number in place of from…to of the original line.
+ * null — not a list item (as listShift).
+ */
+export function listShiftEdits(line, count, first, last, more) {
+  const plan = listShift(line, count, first, last, more);
+  if (!plan || !plan.delta) return plan && { ...plan, ops: [] };
+  const shiftOf = (i) => (i < first || i > plan.end ? 0 : plan.delta > 0 ? plan.delta : -Math.min(-plan.delta, leadSpaces(line(i))));
+  const after = (i) => { const t = line(i), s = shiftOf(i); return s > 0 ? ' '.repeat(s) + t : t.slice(-s); };
+  const nums = new Map();
+  /** Items of one list from line i0 on (the same indent and delimiter): numbers from start. */
+  const renumber = (i0, start) => {
+    const m0 = OL.exec(after(i0)), ind = m0[1].length;
+    for (let i = i0, n = start; i < count && i < i0 + 5000; i++) {
+      const t = after(i);
+      if (!t.trim()) continue;
+      const lead = leadSpaces(t);
+      if (lead > ind) continue; // sub-items and continuations
+      const m = lead === ind && OL.exec(t);
+      if (!m || m[3] !== m0[3]) break;
+      nums.set(i, n++);
+    }
+  };
+  /** The first item of the list line i belongs to (going up over sub-items and blank lines). */
+  const listStart = (i) => {
+    const m0 = OL.exec(after(i)), ind = m0[1].length;
+    let top = i;
+    for (let j = i - 1; j >= 0 && j > i - 5000; j--) {
+      const t = after(j);
+      if (!t.trim()) continue;
+      const lead = leadSpaces(t);
+      if (lead > ind) continue;
+      const m = lead === ind && OL.exec(t);
+      if (!m || m[3] !== m0[3]) break;
+      top = j;
+    }
+    return top;
+  };
+  const moved = OL.exec(line(first));
+  if (moved) {
+    // the list the items came to: a new nested one starts from 1, otherwise its numbering goes on
+    const top = listStart(first);
+    renumber(top, top === first ? (after(first).startsWith(' ') ? 1 : Number(moved[2])) : Number(OL.exec(after(top))[2]));
+    // the rest of the list they left: right after the moved block, from the number of the item before it + 1
+    const ind = moved[1].length;
+    let prev = null;
+    for (let j = first - 1; j >= 0 && j > first - 5000; j--) {
+      const t = after(j);
+      if (!t.trim()) continue;
+      const lead = leadSpaces(t);
+      if (lead > ind) continue;
+      const m = lead === ind && OL.exec(t);
+      if (m && m[3] === moved[3]) prev = Number(m[2]);
+      break;
+    }
+    for (let i = plan.end + 1; i < count && i < plan.end + 5000; i++) {
+      const t = after(i);
+      if (!t.trim()) continue;
+      const lead = leadSpaces(t);
+      if (lead > ind) continue;
+      const m = lead === ind && OL.exec(t);
+      if (m && m[3] === moved[3]) renumber(i, prev != null ? prev + 1 : Number(moved[2]));
+      break;
+    }
+  }
+  const ops = [];
+  const lines = new Set([...Array.from({ length: plan.end - first + 1 }, (_, k) => first + k), ...nums.keys()]);
+  for (const i of [...lines].sort((a, b) => a - b)) {
+    const m = OL.exec(line(i)), n = nums.get(i);
+    const num = m && n != null && String(n) !== m[2] ? { from: m[1].length, to: m[1].length + m[2].length, text: String(n) } : null;
+    const shift = shiftOf(i);
+    if (shift || num) ops.push({ line: i, shift, num });
+  }
+  return { ...plan, ops };
+}
+/** Position col of a line after its edit op (spaces at the start, the number). */
+function mapCol(op, col) {
+  let c = col;
+  if (op.num) { const { from, to, text } = op.num; c = c >= to ? c + text.length - (to - from) : c > from ? from + Math.min(c - from, text.length) : c; }
+  return op.shift >= 0 ? c + op.shift : Math.max(0, c + op.shift);
+}
+/** Line text after its edit op. */
+function applyOp(text, op) {
+  let t = op.num ? text.slice(0, op.num.from) + op.num.text + text.slice(op.num.to) : text;
+  t = op.shift > 0 ? ' '.repeat(op.shift) + t : t.slice(-op.shift);
+  return t;
+}
 /** Line indices of the caret or selection: { first, last, lines }. */
 function selLines(f) {
   const v = f.value, lines = v.split('\n');
@@ -106,22 +198,25 @@ export const commands = {
     else commands.wrap(f, '`', '`', tr('code'));
   },
   hr(f) { commands.block(f, '---'); },
-  /** Shift the list item under the caret (more — nest, otherwise out). Not a list item — false, nothing changes. */
+  /**
+   * Shift the list item under the caret (more — nest, otherwise out); numbers of ordered lists are fixed
+   * (listShiftEdits). Not a list item — false, nothing changes.
+   */
   indent(f, more) {
     const { lines, first, last } = selLines(f);
-    const plan = listShift((i) => lines[i], lines.length, first, last, more);
+    const plan = listShiftEdits((i) => lines[i], lines.length, first, last, more);
     if (!plan) return false;
-    if (!plan.delta) return true;
-    const start = lines.slice(0, first).reduce((n, l) => n + l.length + 1, 0);
-    const block = lines.slice(first, plan.end + 1);
-    const shift = block.map((l) => (plan.delta > 0 ? plan.delta : -Math.min(-plan.delta, leadSpaces(l))));
-    const out = block.map((l, i) => (shift[i] > 0 ? ' '.repeat(shift[i]) + l : l.slice(-shift[i])));
-    // caret and selection stay on the same text: each position moves by the shift of its line
+    if (!plan.ops.length) return true;
+    const a = plan.ops[0].line, b = plan.ops[plan.ops.length - 1].line;
+    const start = lines.slice(0, a).reduce((n, l) => n + l.length + 1, 0);
+    const ops = new Map(plan.ops.map((op) => [op.line, op]));
+    const block = lines.slice(a, b + 1), out = block.map((l, k) => (ops.has(a + k) ? applyOp(l, ops.get(a + k)) : l));
+    // caret and selection stay on the same text: each position moves with the edit of its line
     const map = (p) => {
       let off = 0, outOff = 0;
-      for (let i = 0; i < block.length; i++) {
-        if (p - start <= off + block[i].length) return outOff + Math.max(0, p - start - off + shift[i]);
-        off += block[i].length + 1; outOff += out[i].length + 1;
+      for (let k = 0; k < block.length; k++) {
+        if (p - start <= off + block[k].length) { const op = ops.get(a + k); return outOff + (op ? mapCol(op, p - start - off) : p - start - off); }
+        off += block[k].length + 1; outOff += out[k].length + 1;
       }
       return outOff - 1;
     };
@@ -184,11 +279,16 @@ export function listKinds(f) {
 export function marksAt(f, { lists = true } = {}) {
   return new Set([...spansAt(f).map((x) => (x.tag === 'a' ? 'link' : x.tag)), ...(lists ? listKinds(f) : [])]);
 }
-/** A formatting button removes the formatting when the caret is already in it. true — removed (don't run the command). */
+/**
+ * A formatting button removes the formatting when the caret is already in it; an empty caret at the end of the formatted
+ * text goes past the closing marks instead — the formatting ends, typing goes on without it. true — done (don't run the
+ * command).
+ */
 export function unwrapActive(f, name, args) {
   const tag = markOf(name, args), x = tag && spansAt(f).find((y) => y.tag === tag);
   if (!x) return false;
-  commands.unwrap(f, x);
+  if (f.selectionStart === f.selectionEnd && f.selectionStart === x.to - x.close) f.replace(x.to, x.to, '', 0);
+  else commands.unwrap(f, x);
   return true;
 }
 
