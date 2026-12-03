@@ -44,7 +44,7 @@ export function createTree(el, cb, favEl = null) {
     const pad = (favs.some((p) => !p.includes('/') && byPath.has(p)) ? 20 : 6) + depth * (innerWidth <= 760 ? 14 : 18);
     const r = h('div', {
       class: `row ${isDir ? 'dir' : asset ? 'file asset' : 'file'}${isDir && expanded.has(node.path) ? ' open' : ''}${node.titled ? '' : ' untitled'}${node.extra ? ' extra' : ''}${selected === node.path ? ' sel' : ''}${openTabs.has(node.path) ? ' open-tab' : ''}${cutPath && isInside(node.path, cutPath) ? ' cut' : ''}`,
-      style: `padding-left:${pad}px`, draggable: touch || (asset && !img) ? null : 'true', dataset: { path: node.path },
+      style: `padding-left:${pad}px`, draggable: touch ? null : 'true', dataset: { path: node.path },
       'data-tip': tip,
     },
     h('span', { class: 'chev' }),
@@ -68,14 +68,20 @@ export function createTree(el, cb, favEl = null) {
     r.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); selected = node.path; render(); cb.menu(node, e.clientX, e.clientY); };
     r.ondragstart = (e) => {
       dragFav = false;
-      if (asset) { e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('application/x-mdhub-path', node.path); return; } // an image — only onto a canvas
       drag = node; e.dataTransfer.effectAllowed = 'copyMove'; e.dataTransfer.setData('text/plain', node.path); r.classList.add('dragging');
-      // a file can also be dropped onto a canvas — it becomes a file card (TREE_MIME in canvasview.js)
-      if (node.type === 'file') e.dataTransfer.setData('application/x-mdhub-path', node.path);
+      // a document or an image can also be dropped onto a canvas — it becomes a file card (TREE_MIME in canvasview.js)
+      if (node.type === 'file' || img) e.dataTransfer.setData('application/x-mdhub-path', node.path);
     };
     r.ondragend = () => { drag = null; clearDrop(); r.classList.remove('dragging'); };
     r.ondragover = (e) => {
       if (!drag && hasFiles(e)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; showFileDrop(node.type === 'dir' ? node.path : dirname(node.path)); return; }
+      if (drag?.type === 'asset' && !dragFav) { // other file: only the folder matters — it is highlighted
+        e.stopPropagation();
+        const dir = assetDir(node, e.ctrlKey);
+        if (dir == null) { clearDrop(); return; }
+        e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move'; showFileDrop(dir);
+        return;
+      }
       const zone = dropZone(e, r, node);
       clearDrop();
       // a tree row over a row where it can't go (itself, its own contents): no drop — and not to the root under it
@@ -86,6 +92,14 @@ export function createTree(el, cb, favEl = null) {
     };
     r.ondrop = (e) => {
       if (!drag && hasFiles(e)) { e.preventDefault(); e.stopPropagation(); clearDrop(); cb.dropFiles?.(node.type === 'dir' ? node.path : dirname(node.path), e.dataTransfer); return; }
+      if (drag?.type === 'asset' && !dragFav) {
+        e.stopPropagation(); clearDrop();
+        const dir = assetDir(node, e.ctrlKey);
+        if (dir == null) return;
+        e.preventDefault();
+        if (e.ctrlKey) cb.copy(drag, dir); else cb.move(drag, dir);
+        return;
+      }
       const zone = dropZone(e, r, node);
       clearDrop();
       if (!zone) { if (drag && !dragFav) e.stopPropagation(); return; }
@@ -265,6 +279,11 @@ export function createTree(el, cb, favEl = null) {
     if (node.type === 'dir') return y < 0.28 ? 'before' : y > 0.72 ? 'after' : 'inside';
     return y < 0.5 ? 'before' : 'after';
   }
+  /** Where a dragged other file goes over node: a folder — into it, a file — into its folder; null — nowhere (its own folder). */
+  function assetDir(node, copy) {
+    const dir = node.type === 'dir' ? node.path : dirname(node.path);
+    return !copy && dir === dirname(drag.path) ? null : dir;
+  }
   /** Names for the order in .kb.json: other files don't take part in the order. */
   const ordered = (dir) => dir.children.filter((c) => c.type !== 'asset').map((c) => c.name);
   function clearDrop() {
@@ -323,12 +342,16 @@ export function createTree(el, cb, favEl = null) {
   // dropping onto empty space — to the root, at the end
   el.ondragover = (e) => {
     if (!drag && hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; showFileDrop(''); return; }
-    if (drag && !dragFav && (e.ctrlKey || dirname(drag.path) !== '')) { e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move'; }
+    if (drag && !dragFav && (e.ctrlKey || dirname(drag.path) !== '')) {
+      e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move';
+      if (drag.type === 'asset') showFileDrop('');
+    }
   };
   el.ondragleave = (e) => { if (!el.contains(e.relatedTarget)) clearDrop(); };
   el.ondrop = (e) => {
     if (!drag && hasFiles(e)) { e.preventDefault(); clearDrop(); cb.dropFiles?.('', e.dataTransfer); return; }
     if (!drag || dragFav) return; e.preventDefault();
+    if (drag.type === 'asset') { clearDrop(); if (e.ctrlKey) cb.copy(drag, ''); else if (dirname(drag.path) !== '') cb.move(drag, ''); return; }
     if (e.ctrlKey) cb.copy(drag, '', [...ordered(root), null]); else cb.move(drag, '', [...ordered(root), drag.name]);
   };
   el.oncontextmenu = (e) => { e.preventDefault(); cb.menu(null, e.clientX, e.clientY); };
@@ -336,7 +359,7 @@ export function createTree(el, cb, favEl = null) {
     const node = byPath.get(selected);
     if (!node || !selected) return;
     if (e.key === 'F2' && node.type !== 'asset') { e.preventDefault(); cb.key(node, 'rename'); }
-    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.code === 'KeyX' || e.code === 'KeyC') && node.type !== 'asset') {
+    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.code === 'KeyX' || e.code === 'KeyC')) {
       e.preventDefault(); cb.key(node, e.code === 'KeyX' ? 'cut' : 'copy'); // Ctrl+V — the paste event (main.js)
     } else if (e.key === 'Escape' && cutPath) cb.key(node, 'unclip');
     else if (e.key === 'Delete') { e.preventDefault(); cb.key(node, 'delete'); }

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { slugify, isSlug, uniqueSlug } from '../public/js/shared/slug.js';
-import { relative, normalize } from '../public/js/shared/paths.js';
+import { relative, normalize, freeName } from '../public/js/shared/paths.js';
 import { findLinks, rewriteLinks, folderToc } from '../public/js/shared/links.js';
 import * as store from '../server/store.mjs';
 import { tr } from '../server/i18n.mjs';
@@ -141,7 +141,51 @@ test('copy: file and folder, free name, titles, order, links of the copy', () =>
   assert.equal(man('design_2').titles['old_doc.md'], 'Документ');
   assert.equal(read('readme.md'), '[doc](design/old_doc.md)\n', 'links to the original stay');
   assert.throws(() => store.copy(root, 'design', 'design'), /into itself/);
-  assert.throws(() => store.copy(root, 'design/img/p.png', ''), /Only documents/);
+  // any file: the number goes before the extension, no title and no place in the order
+  const before = man('design').order;
+  assert.equal(store.copy(root, 'design/img/p.png', 'design/img').path, 'design/img/p_2.png');
+  assert.equal(store.copy(root, 'design/img/p.png', 'design').path, 'design/p.png');
+  assert.deepEqual(man('design').order, before);
+  assert.equal(man('design').titles['p.png'], undefined);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('freeName: documents by stem, other files and folders whole, the number before the extension', () => {
+  assert.equal(freeName('a.md', false, ['a.md']), 'a_2.md');
+  assert.equal(freeName('a.md', false, ['a.json', 'a_2.canvas']), 'a_3.md', 'documents clash by stem');
+  assert.equal(freeName('a_2.md', false, ['a_2.md']), 'a_3.md', '«_2» is not doubled');
+  assert.equal(freeName('map.png', false, ['map.png', 'map.md']), 'map_2.png', 'a document does not take an image name');
+  assert.equal(freeName('map.png', false, ['map.png', 'map_2.png']), 'map_3.png');
+  assert.equal(freeName('archive.tar.gz', false, ['archive.tar.gz']), 'archive.tar_2.gz');
+  assert.equal(freeName('img', true, ['img', 'img_2']), 'img_3');
+  assert.equal(freeName('README', false, ['README']), 'README_2');
+});
+
+test('move of an image and a folder without md: links and canvas cards follow, .kb.json is untouched', () => {
+  const root = sandbox();
+  const read = (p) => fs.readFileSync(path.join(root, ...p.split('/')), 'utf8');
+  fs.writeFileSync(path.join(root, 'design', 'other.md'), '![p](img/p.png)\n');
+  fs.writeFileSync(path.join(root, 'b.canvas'), '{"nodes":[\n\t{"id":"a","type":"file","file":"design/img/p.png","x":0,"y":0,"width":10,"height":10}\n],"edges":[]}\n');
+  fs.mkdirSync(path.join(root, 'pics'));
+  store.setOrder(root, 'design', ['old_doc.md', 'other.md']);
+  const kb = (d) => fs.existsSync(path.join(root, d, '.kb.json')) ? fs.readFileSync(path.join(root, d, '.kb.json'), 'utf8') : '';
+  const kbPics = kb('pics');
+  let r = store.move(root, 'design/img/p.png', 'pics', { order: ['x.md', null] });
+  assert.equal(r.path, 'pics/p.png');
+  assert.equal(read('design/other.md'), '![p](../pics/p.png)\n');
+  assert.ok(read('b.canvas').includes('"file":"pics/p.png"'));
+  assert.equal(kb('pics'), kbPics, 'an image gets no title and no place in the order');
+  // a taken name: 409, free — the number before the extension
+  fs.writeFileSync(path.join(root, 'design', 'img', 'p.png'), 'x');
+  assert.throws(() => store.move(root, 'pics/p.png', 'design/img'), (e) => e.status === 409);
+  r = store.move(root, 'pics/p.png', 'design/img', { free: true });
+  assert.equal(r.path, 'design/img/p_2.png');
+  assert.equal(read('design/other.md'), '![p](img/p_2.png)\n');
+  // a folder without md
+  r = store.move(root, 'design/img', 'pics');
+  assert.equal(r.path, 'pics/img');
+  assert.equal(read('design/other.md'), '![p](../pics/img/p_2.png)\n');
+  assert.ok(read('b.canvas').includes('"file":"pics/img/p_2.png"'));
   fs.rmSync(root, { recursive: true, force: true });
 });
 

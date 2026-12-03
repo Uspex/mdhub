@@ -43,6 +43,10 @@ work in the tree: pasted onto a folder — inside it, onto a file — right afte
 and offers to add a number (`name_2.md`). A free name is chosen (`name_2.md`); links in the copy are
 counted from its new place, links to files inside a copied folder lead to their copies.
 
+With «Show all files» on, the same works for any file and folder — images, other files, folders without Markdown: drag
+them (onto a folder — into it, onto a file — into its folder), cut and paste, «Move to folder…», copy. The number goes
+before the extension (`map_2.png`); links to a moved image in documents and its cards on canvases get the new path.
+
 **Favorites** — a block above the tree: «Add to favorites» in the menu of a file or folder, or drag a tree row onto the
 block. A file opens with a click, a folder is expanded in the tree; drag rows to reorder, click the block title to
 collapse it. The list is kept in the project's root `.kb.json` (`favorites`) and syncs with the project; moves and slug

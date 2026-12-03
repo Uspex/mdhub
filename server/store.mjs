@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { slugify, isSlug, uniqueSlug } from '../public/js/shared/slug.js';
-import { dirname, basename, stem, isInside } from '../public/js/shared/paths.js';
+import { dirname, basename, stem, isInside, freeName } from '../public/js/shared/paths.js';
 import { rewriteLinks } from '../public/js/shared/links.js';
 import { searchDocs } from '../public/js/shared/search.js';
 import { uploadProblem } from '../public/js/shared/upload.js';
@@ -192,12 +192,12 @@ function imageExt(buf) {
   return null;
 }
 /**
- * Put an image into the img folder next to the document. The name on disk is the slug of the original name; a clipboard
+ * Put an image into the img folder next to the document (md or canvas). The name on disk is the slug of the original name; a clipboard
  * image has no name of its own, so the document name is used. The same image is not written twice: the existing one is
  * returned.
  */
 export function saveImage(root, docRel, name, buf) {
-  if (!isMd(String(docRel ?? '')) || !fs.existsSync(resolveIn(root, docRel))) throw new HubError(404, 'Document not found: {path}', undefined, { path: docRel });
+  if (!/\.(md|canvas)$/i.test(String(docRel ?? '')) || !fs.existsSync(resolveIn(root, docRel))) throw new HubError(404, 'Document not found: {path}', undefined, { path: docRel });
   if (!buf.length) throw bad('Empty file.');
   if (buf.length > IMAGE_MAX) throw new HubError(413, 'The image is larger than 15 MB.');
   const ext = imageExt(buf);
@@ -375,6 +375,9 @@ export function move(root, from, toDir, { slug, order, free = false } = {}) {
   const toDirAbs = dirOf(root, toDir);
   if (isDir && isInside(toDir, from)) throw bad('A folder cannot be moved into itself.');
   const oldName = basename(from);
+  // other files (images…) have no title and no place in the order of .kb.json
+  const inOrder = isDir || isDoc(oldName);
+  if (!inOrder) order = undefined;
   let name = oldName;
   if (slug != null && slug !== stem(oldName)) {
     if (!isSlug(slug)) throw bad('Slug: only lowercase Latin letters, digits and "_".');
@@ -388,10 +391,7 @@ export function move(root, from, toDir, { slug, order, free = false } = {}) {
     const taken = new Set(others.map((n) => stem(n).toLowerCase()));
     if (taken.has(stem(name).toLowerCase())) {
       if (!free) throw new HubError(409, 'The name "{name}" is already taken in the target folder.', { taken: stem(name) }, { name: stem(name) });
-      const base = stem(name).replace(/_d+$/, ''), ext = name.slice(stem(name).length);
-      let i = 2;
-      while (taken.has(`${base}_${i}`.toLowerCase())) i++;
-      name = `${base}_${i}${ext}`;
+      name = freeName(name, isDir, others);
       to = toDir ? `${toDir}/${name}` : name;
     }
 
@@ -431,7 +431,7 @@ export function move(root, from, toDir, { slug, order, free = false } = {}) {
       const newMan = readManifest(toDirAbs);
       if (title) newMan.titles[name] = title;
       if (order) newMan.order = placed(order);
-      else if (newMan.order.length) newMan.order.push(name);
+      else if (inOrder && newMan.order.length) newMan.order.push(name);
       writeManifest(toDirAbs, newMan);
     }
     return { path: to, rewritten };
@@ -451,18 +451,14 @@ export function copy(root, from, toDir, { title, order } = {}) {
   const fromAbs = resolveIn(root, from);
   if (!from || !fs.existsSync(fromAbs)) throw new HubError(404, 'No such item: {path}', undefined, { path: from });
   const isDir = fs.statSync(fromAbs).isDirectory();
-  if (!isDir && !isDoc(basename(from))) throw bad('Only documents and folders are copied.');
+  if (basename(from).startsWith('.')) throw new HubError(404, 'No such item: {path}', undefined, { path: from });
+  const inOrder = isDir || isDoc(basename(from)); // other files (images…) — no title, no place in the order
   const toDirAbs = dirOf(root, toDir);
   if (isDir && isInside(toDir, from)) throw bad('A folder cannot be copied into itself.');
-  const oldName = basename(from), ext = isDir ? '' : oldName.slice(stem(oldName).length);
+  const oldName = basename(from);
   const taken = new Set(fs.readdirSync(toDirAbs).map((n) => stem(n).toLowerCase()));
   let name = oldName;
-  if (taken.has(stem(oldName).toLowerCase())) {
-    const base = stem(oldName).replace(/_\d+$/, '');
-    let i = 2;
-    while (taken.has(`${base}_${i}`.toLowerCase())) i++;
-    name = `${base}_${i}${ext}`;
-  }
+  if (taken.has(stem(oldName).toLowerCase())) name = freeName(oldName, isDir, fs.readdirSync(toDirAbs));
   const to = toDir ? `${toDir}/${name}` : name, toAbs = path.join(toDirAbs, name);
   fs.cpSync(fromAbs, toAbs, { recursive: true, errorOnExist: true, force: false });
 
@@ -486,7 +482,7 @@ export function copy(root, from, toDir, { title, order } = {}) {
     const t = title ? String(title).trim() : srcTitle;
     if (t) man.titles[name] = t;
   }
-  if (Array.isArray(order)) man.order = order.map((n) => (n === null ? name : n)).filter((n) => typeof n === 'string');
+  if (!inOrder) { /* not in the order */ } else if (Array.isArray(order)) man.order = order.map((n) => (n === null ? name : n)).filter((n) => typeof n === 'string');
   else if (man.order.length) man.order.push(name);
   writeManifest(toDirAbs, man);
   return { path: to, rewritten };

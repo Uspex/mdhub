@@ -16,7 +16,7 @@ import { loadEditor, loadJsonText } from './editor.js';
 import { buildToolbar } from './toolbar.js';
 import { openSettings, applySettings, prefs, setPref, useOwnSpell } from './settings.js';
 import { slugify, isSlug } from './shared/slug.js';
-import { dirname, basename, stem, isInside, normalize } from './shared/paths.js';
+import { dirname, basename, stem, isInside, normalize, freeName } from './shared/paths.js';
 import { linkTo, folderToc, webHref } from './shared/links.js';
 import { serverProjects, adoptFresh, ignoreFresh } from './sync.js'; // sync indicator and logout (server mode); server projects not on this PC
 import { t, tn, lang, applyDom } from './i18n.js';
@@ -300,6 +300,7 @@ async function openCanvas(path, show = true) {
     readFile: (p) => api.file(S.project, normalize(p)).then((r) => r.content),
     fileUrl: (p) => fileUrl(normalize(p)),
     pickFile: async () => (await pickFile({ title: t('File on the canvas'), files: tree.files() }))?.path ?? null,
+    saveImages: (files) => saveCanvasImages(d, files),
   });
   d.ed.el.hidden = true;
   $('#editors').append(d.ed.el);
@@ -544,11 +545,7 @@ async function moveNode(node, toDir, order) {
     try { r = await api.move(S.project, node.path, toDir, { order }); } catch (e) {
       if (!e.data?.taken) throw e;
       const dirNode = tree.node(toDir);
-      const taken = new Set((dirNode?.children || []).map((c) => stem(c.name).toLowerCase()));
-      const base = stem(node.name).replace(/_d+$/, ''), ext = node.name.slice(stem(node.name).length);
-      let i = 2;
-      while (taken.has(`${base}_${i}`.toLowerCase())) i++;
-      const named = `${base}_${i}${ext}`;
+      const named = freeName(node.name, node.type === 'dir', (dirNode?.children || []).map((c) => c.name));
       const ok = await confirmDialog({
         title: t('Name taken'),
         text: t('«{dir}» already has «{name}». Add a number to the name: {named}?', { dir: toDir ? dirNode?.title ?? toDir : t('Project root'), name: node.name, named }),
@@ -569,7 +566,7 @@ async function moveNode(node, toDir, order) {
 async function copyNode(node, toDir, order) {
   try {
     await flushAll();
-    const title = node.titled && dirname(node.path) === toDir ? t('{title} (copy)', { title: node.title }) : undefined;
+    const title = node.type !== 'asset' && node.titled && dirname(node.path) === toDir ? t('{title} (copy)', { title: node.title }) : undefined;
     const r = await api.copy(S.project, node.path, toDir, { order, title });
     await refreshTree();
     tree.reveal(r.path);
@@ -589,19 +586,25 @@ function toClip(op, node) {
 async function pasteClip(target) {
   const node = clipNode();
   if (!node) { setClip(null); return; }
-  if (target === null) { const sel = tree.node(tree.selected); target = sel?.path && sel.type !== 'asset' ? sel : null; }
+  if (target === null) { const sel = tree.node(tree.selected); target = sel?.path ? sel : null; }
   if (clip.op === 'cut' && target?.path === node.path) { setClip(null); return; } // onto itself — stays where it is
   const dir = target ? (target.type === 'dir' ? target : tree.parent(target.path)) : tree.node('');
   if (node.type === 'dir' && isInside(dir.path, node.path)) return toast(t('A folder cannot be pasted into itself.'), true);
   const cut = clip.op === 'cut', item = null; // the item's place — null: the folder may hold one of the same name
+  if (node.type === 'asset') { // other file: no place in the order
+    if (cut && dirname(node.path) === dir.path) { setClip(null); return; }
+    if (cut) { setClip(null); await moveNode(node, dir.path); } else await copyNode(node, dir.path);
+    return;
+  }
   const order = tree.ordered(dir).filter((n) => !(cut && dirname(node.path) === dir.path && n === node.name));
-  const at = target && target.type !== 'dir' ? order.indexOf(target.name) + 1 : order.length;
+  const at = target && target.type === 'file' ? order.indexOf(target.name) + 1 : order.length;
   order.splice(at, 0, item);
   if (cut) { setClip(null); await moveNode(node, dir.path, order); } else await copyNode(node, dir.path, order);
 }
 /** «Дублировать» (Duplicate): a copy right under the original. */
 function duplicate(node) {
   const parent = tree.parent(node.path);
+  if (node.type === 'asset') return copyNode(node, parent.path);
   const order = tree.ordered(parent);
   order.splice(order.indexOf(node.name) + 1, 0, null);
   copyNode(node, parent.path, order);
@@ -612,7 +615,7 @@ async function copyToDir(node) {
   const d = await pickFile({ title: t('Copy "{title}" to folder', { title: node.title }), files: dirs });
   if (!d) return;
   const target = tree.node(d.path); // '' — the root
-  await copyNode(node, d.path, [...(target ? tree.ordered(target) : []), null]);
+  await copyNode(node, d.path, node.type === 'asset' ? undefined : [...(target ? tree.ordered(target) : []), null]);
 }
 async function removeNode(node) {
   const isDir = node.type === 'dir';
@@ -655,7 +658,7 @@ async function moveToDir(node) {
   const d = await pickFile({ title: t('Move "{title}" to folder', { title: node.title }), files: dirs });
   if (!d) return;
   const target = tree.node(d.path);
-  await moveNode(node, d.path, [...(target ? tree.ordered(target) : []), null]);
+  await moveNode(node, d.path, node.type === 'asset' ? undefined : [...(target ? tree.ordered(target) : []), null]);
 }
 function reorder(node, step) {
   const parent = tree.parent(node.path);
@@ -690,8 +693,11 @@ function nodeMenu(node, x, y, { fav = false } = {}) {
   const dir = !node ? '' : node.type === 'dir' ? node.path : dirname(node.path);
   const items = [];
   const allItem = { label: showAll ? t('Show only .md') : t('Show all files'), run: () => setShowAll(!showAll) };
-  if (node?.type === 'asset') { // other file: view, path, delete — it has no title, slug or moving
+  if (node?.type === 'asset') { // other file: no title and slug; moved and copied — menu, Ctrl+X / C / V, dragging
     if (isImage(node.name)) items.push({ label: t('Open'), run: () => openAsset(node) }, '-');
+    items.push({ label: t('Cut'), run: () => toClip('cut', node) }, { label: t('Copy'), run: () => toClip('copy', node) });
+    if (clipNode()) items.push({ label: t('Paste'), run: () => pasteClip(node) });
+    items.push({ label: t('Duplicate'), run: () => duplicate(node) }, { label: t('Move to folder…'), run: () => moveToDir(node) }, { label: t('Copy to folder…'), run: () => copyToDir(node) }, '-');
     items.push({ label: t('Copy path'), run: () => copy(node.path) }, allItem, '-', { label: t('Move to trash…'), danger: true, run: () => removeNode(node) });
     return showMenu(x, y, items);
   }
@@ -871,6 +877,21 @@ async function insertImages(d, files, block = false) {
   setBusy('');
   if (project !== S.project || !S.tabs.includes(d)) return;
   if (marks.length) d.ed.cmd(block ? 'block' : 'insert', marks.join('\n\n')); else d.ed.focus();
+}
+/** Images pasted on a canvas: into the img folder next to it; paths from the project root (as in JSON Canvas). */
+async function saveCanvasImages(d, files) {
+  const project = S.project, paths = [];
+  setBusy(t('Uploading image…'));
+  for (const file of files) {
+    try {
+      if (file.size > IMAGE_MAX) throw new Error(t('Image "{name}" is larger than 15 MB.', { name: file.name }));
+      paths.push((await api.image(S.project, d.path, file.name, await toBase64(file))).path);
+    } catch (e) { fail(e); }
+  }
+  setBusy('');
+  if (project !== S.project || !S.tabs.includes(d)) return [];
+  if (paths.length && showAll) refreshTree();
+  return paths;
 }
 const imageInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml', hidden: true });
 document.body.append(imageInput);

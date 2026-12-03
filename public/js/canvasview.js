@@ -13,7 +13,7 @@ import { formDialog } from './dialogs.js';
 import * as C from './shared/canvasdoc.js';
 import { parseJson, lineCol } from './shared/jsondoc.js';
 import { renderMarkdown } from './mdpreview.js';
-import { toggleTask } from './mdcommands.js';
+import { toggleTask, clipboardImages } from './mdcommands.js';
 import { SHAPE_GROUPS, SHAPE_NAMES, SHAPE_KINDS, shapePath, defaultSize } from './shared/shapes.js';
 
 const ZMIN = 0.1, ZMAX = 4, GRID = 24, CARD_W = 260, CARD_H = 120, UNDO_MAX = 200;
@@ -873,16 +873,18 @@ export function createCanvasTab(text, createText, hooks) {
     return p;
   }
   /** A file card; at — the middle of the card (world). An image gets its own proportions. */
+  /** The size of a file card: an image — by its proportions (plus the title line). */
+  async function fileSize(path) {
+    if (/\.md$/i.test(path)) return { w: 400, ht: 300 };
+    if (!isImg(path)) return { w: 260, ht: 80 };
+    const s = { w: 320, ht: 240 }, img = new Image();
+    img.src = hooks.fileUrl?.(path);
+    await img.decode().then(() => { if (img.naturalWidth) s.ht = Math.round(s.w * img.naturalHeight / img.naturalWidth) + 34; }).catch(() => {});
+    return s;
+  }
   async function addFile(path, at) {
     if (!doc || !path) return;
-    let w = 260, ht = 80;
-    if (/\.md$/i.test(path)) { w = 400; ht = 300; }
-    if (isImg(path)) {
-      w = 320; ht = 240;
-      const img = new Image();
-      img.src = hooks.fileUrl?.(path);
-      await img.decode().then(() => { if (img.naturalWidth) ht = Math.round(w * img.naturalHeight / img.naturalWidth) + 34; }).catch(() => {});
-    }
+    const { w, ht } = await fileSize(path);
     const p = at ? { x: at.x - w / 2, y: at.y - ht / 2 } : freeSpot(w, ht);
     let id = null;
     commit((d) => { id = C.newId(d); d.nodes.push({ id, type: 'file', file: path, x: Math.round(p.x), y: Math.round(p.y), width: w, height: ht }); });
@@ -1083,8 +1085,28 @@ export function createCanvasTab(text, createText, hooks) {
   const onPaste = (e) => {
     if (!boardFocused()) return;
     e.preventDefault();
-    paste(e.clipboardData.getData('text/plain'));
+    const files = clipboardImages(e.clipboardData);
+    if (files.length) pasteImages(files, pointer ?? viewCenter());
+    else paste(e.clipboardData.getData('text/plain'));
   };
+  /** Images from the clipboard: into the img folder next to the canvas, a file card each — in a row centred on at, one undo step. */
+  async function pasteImages(files, at) {
+    const paths = await hooks.saveImages?.(files);
+    if (!paths?.length || !doc) return;
+    const sizes = await Promise.all(paths.map(fileSize));
+    const GAP = 30, total = sizes.reduce((a, s) => a + s.w, 0) + GAP * (sizes.length - 1);
+    const ids = [];
+    commit((d) => {
+      let x = at.x - total / 2;
+      paths.forEach((file, i) => {
+        const { w, ht } = sizes[i], id = C.newId(d);
+        d.nodes.push({ id, type: 'file', file, x: Math.round(x), y: Math.round(at.y - ht / 2), width: w, height: ht });
+        ids.push(id);
+        x += w + GAP;
+      });
+    });
+    if (ids.length) select(ids);
+  }
   const docEvents = [['copy', onCopy], ['cut', onCut], ['paste', onPaste]];
   for (const [n, fn] of docEvents) document.addEventListener(n, fn);
   // a file dragged from the project tree — a file card where it is dropped
