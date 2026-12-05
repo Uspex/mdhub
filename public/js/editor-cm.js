@@ -387,11 +387,19 @@ function wordLeft(view) {
 // the formatting instead of removing it.
 const EDGE_ALL = new Set(['Emphasis', 'StrongEmphasis', 'Strikethrough', 'InlineCode']);
 const EDGE_TEXT = new Set(['Emphasis', 'StrongEmphasis', 'Strikethrough']); // a space inside code is fine
+// a link «[text](address)»: its marks and address are hidden too — a space or Enter at the end of its text goes after it
+const EDGE_SPACE = new Set([...EDGE_TEXT, 'Link']), EDGE_ENTER = new Set([...EDGE_ALL, 'Link']);
 /** Formatting around pos (inner → outer): { from, to, cs, ce } — cs…ce is the text between the marks. */
 function boxesAround(state, pos, kinds) {
   const out = [];
   for (let n = syntaxTree(state).resolveInner(pos, -1); n; n = n.parent) {
     if (!kinds.has(n.name) || n.from >= pos || n.to <= pos) continue;
+    if (n.name === 'Link') { // «[» text «](address)»: the text ends at the second mark, the address must follow
+      const marks = n.getChildren('LinkMark');
+      if (marks.length < 3 || state.sliceDoc(marks[1].from, marks[2].to) !== '](') continue;
+      out.push({ from: n.from, to: n.to, cs: marks[0].to, ce: marks[1].from });
+      continue;
+    }
     const a = n.firstChild, b = n.lastChild;
     if (!a || !b || a === b) continue;
     out.push({ from: n.from, to: n.to, cs: a.to, ce: b.from });
@@ -410,15 +418,23 @@ function exitBefore(state, pos, kinds = EDGE_ALL) {
   for (const b of boxesAround(state, pos, kinds)) if (b.cs === p) p = b.from;
   return p;
 }
-/** A space typed at the edge of bold, italic or strikethrough goes outside it: inside it would break the markup. */
+/**
+ * A space typed at the edge of bold, italic, strikethrough or a link's text goes outside it: inside it would break the
+ * markup (or lengthen the link). A phone keyboard often sends the word together with the space (a suggestion, an
+ * autocorrection): \u00ab\u0441\u043b\u0432\u043e\u00bb \u2192 \u00ab\u0441\u043b\u043e\u0432\u043e \u00bb \u2014 then the word stays inside and only the trailing space goes out.
+ */
 const spaceOutside = EditorView.inputHandler.of((view, from, to, text) => {
-  if (from !== to || !/^[ \u00a0]+$/.test(text)) return false;
+  const ws = /[ \u00a0]+$/.exec(text)?.[0];
+  if (!ws) return false;
   const sel = single(view.state);
-  if (!sel?.empty || sel.head !== from) return false;
-  let p = exitAfter(view.state, from, EDGE_TEXT);
-  if (p === from) p = exitBefore(view.state, from, EDGE_TEXT);
-  if (p === from) return false;
-  view.dispatch({ changes: { from: p, insert: text }, selection: { anchor: p + text.length }, scrollIntoView: true, userEvent: 'input.type' });
+  if (!sel?.empty || sel.head < from || sel.head > to) return false; // typing over a selection — as usual
+  const word = text.slice(0, text.length - ws.length);
+  let p = exitAfter(view.state, to, EDGE_SPACE);
+  if (p === to && !word && from === to) p = exitBefore(view.state, from, EDGE_SPACE);
+  if (p === to || (p < from && word)) return false;
+  const changes = p < from ? [{ from: p, insert: ws }] : [{ from, to, insert: word }, { from: p, insert: ws }];
+  const end = p < from ? p + ws.length : p - (to - from) + word.length + ws.length;
+  view.dispatch({ changes, selection: { anchor: end }, scrollIntoView: true, userEvent: 'input.type' });
   return true;
 });
 /**
@@ -430,8 +446,8 @@ function enterOutOfMarks(view) {
   const state = view.state, sel = single(state);
   if (!sel?.empty) return false;
   const pos = sel.head;
-  let p = exitAfter(state, pos);
-  if (p === pos) p = exitBefore(state, pos);
+  let p = exitAfter(state, pos, EDGE_ENTER);
+  if (p === pos) p = exitBefore(state, pos, EDGE_ENTER);
   if (p !== pos) { view.dispatch({ selection: { anchor: p } }); return false; }
   const boxes = boxesAround(state, pos, EDGE_TEXT).filter((b) => b.cs < pos && pos < b.ce);
   if (!boxes.length) return false;
