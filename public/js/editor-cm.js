@@ -3,7 +3,7 @@
 // images and the file header are shown as widgets. Only the «Разметка» (Markdown) button shows the source text as is.
 import { EditorState, EditorSelection, Compartment, Transaction, Prec, StateField, StateEffect, findClusterBreak } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, dropCursor, highlightActiveLine, placeholder, Decoration, ViewPlugin, WidgetType } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab, insertNewlineAndIndent } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, insertNewlineAndIndent, undo, redo, undoDepth, redoDepth } from '@codemirror/commands';
 import { markdown, markdownLanguage, insertNewlineContinueMarkup } from '@codemirror/lang-markdown';
 import { syntaxHighlighting, HighlightStyle, syntaxTree, ensureSyntaxTree } from '@codemirror/language';
 import { search, searchKeymap } from '@codemirror/search';
@@ -947,7 +947,7 @@ export function createEditor(text, hooks) {
       doc: text,
       selection: { anchor: afterFrontmatter(text.replace(/\r\n?/g, '\n')) },
       extensions: [
-        history(), drawSelection(), dropCursor(), highlightActiveLine(), EditorView.lineWrapping, EditorState.tabSize.of(2), phrases,
+        history({ minDepth: Infinity }), drawSelection(), dropCursor(), highlightActiveLine(), EditorView.lineWrapping, EditorState.tabSize.of(2), phrases,
         EditorView.contentAttributes.of(() => ({ spellcheck: spellAttr(), autocorrect: 'on', autocapitalize: 'sentences', lang: 'ru' })), // spelling — via browser dictionaries, on/off in settings
         placeholder(t('Empty document. Start typing — format text with the toolbar buttons.')),
         markdown({ base: markdownLanguage, extensions: [frontmatter, wikilink, emptyItem] }),
@@ -1111,19 +1111,24 @@ export function createEditor(text, hooks) {
     },
     /** Link under the caret or the selection — for the «Ссылка» (Link) dialog (in a table cell, positions are in its text). */
     linkInfo() { return cellBox()?._linkInfo() ?? linkInfo(field); },
+    /** Undo / redo — the «Отменить» / «Повторить» buttons; the focus stays where it was (a table cell too). */
+    undo() { undo(view); },
+    redo() { redo(view); },
     setMarks(hide) { view.dispatch({ effects: marksOn.reconfigure(decorations(hide, hooks)) }); updateLinkBtn(); },
     /**
      * Where the caret is — for the toolbar and status bar: { line, col, text, marks, cell? }. While a table cell is being
      * edited — that cell: the file line of this table row, the position in the cell text, cell = { r, c }; else the text caret.
+     * undo, redo — there is something to undo / redo.
      */
     get caretInfo() {
       const c = cellBox()?._caretInfo?.();
-      if (c) return { ...c, line: view.state.doc.lineAt(view.posAtDOM(cellBox())).number + (c.cell.r < 0 ? 0 : c.cell.r + 2) };
+      const hist = { undo: undoDepth(view.state) > 0, redo: redoDepth(view.state) > 0 };
+      if (c) return { ...c, ...hist, line: view.state.doc.lineAt(view.posAtDOM(cellBox())).number + (c.cell.r < 0 ? 0 : c.cell.r + 2) };
       const st = view.state, pos = st.selection.main.head, line = st.doc.lineAt(pos);
       const marks = new Set([...spansCM(st).map((x) => x.tag), ...listKinds(field)]);
       // where the list item can move — the «Увеличить / Уменьшить отступ» buttons
       const indent = { more: !!shiftPlan(st, true)?.delta, less: !!shiftPlan(st, false)?.delta };
-      return { line: line.number, col: pos - line.from + 1, text: line.text, marks, indent };
+      return { line: line.number, col: pos - line.from + 1, text: line.text, marks, indent, ...hist };
     },
   };
 }

@@ -24,8 +24,9 @@ export function createJsonText(text, hooks) {
     focus() { area.focus(); },
     shown() {},
     select(from, to = from) { area.focus(); area.setSelectionRange(from, to); },
-    undo() { return document.execCommand('undo'); },
-    redo() { return document.execCommand('redo'); },
+    undo() { area.focus(); return document.execCommand('undo'); },
+    redo() { area.focus(); return document.execCommand('redo'); },
+    canUndo: true, canRedo: true, // the browser does not tell
     get caretInfo() { const before = area.value.slice(0, area.selectionStart); return { line: before.split('\n').length, col: before.length - before.lastIndexOf('\n') }; },
     destroy() {},
   };

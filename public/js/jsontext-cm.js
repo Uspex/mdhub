@@ -4,7 +4,7 @@
 // undoes their edits too.
 import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, highlightActiveLine, lineNumbers, highlightActiveLineGutter } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo, undoDepth, redoDepth } from '@codemirror/commands';
 import { syntaxHighlighting, HighlightStyle, foldGutter, codeFolding, foldKeymap, bracketMatching, indentOnInput } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { search, searchKeymap } from '@codemirror/search';
@@ -58,7 +58,7 @@ const jsonLint = linter((view) => {
 export function createJsonText(text, hooks) {
   const el = h('div', { class: 'jt' });
   const extensions = [
-        lineNumbers(), highlightActiveLineGutter(), foldGutter(), codeFolding(), history(), drawSelection(), highlightActiveLine(),
+        lineNumbers(), highlightActiveLineGutter(), foldGutter(), codeFolding(), history({ minDepth: Infinity }), drawSelection(), highlightActiveLine(),
         bracketMatching(), closeBrackets(), indentOnInput(), EditorState.tabSize.of(2), EditorView.lineWrapping,
         json(), syntaxHighlighting(highlight), theme, search({ top: false }), jsonLint, lintGutter(),
         EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
@@ -81,6 +81,8 @@ export function createJsonText(text, hooks) {
     select(from, to = from) { view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }) }); view.focus(); },
     undo() { return undo(view); },
     redo() { return redo(view); },
+    get canUndo() { return undoDepth(view.state) > 0; },
+    get canRedo() { return redoDepth(view.state) > 0; },
     get caretInfo() { const pos = view.state.selection.main.head, line = view.state.doc.lineAt(pos); return { line: line.number, col: pos - line.from + 1 }; },
     destroy() { view.destroy(); },
   };

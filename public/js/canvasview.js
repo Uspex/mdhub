@@ -2,7 +2,7 @@
 // edges between them, freehand drawing, pan and zoom, mouse and fingers. The text of the file (the JSON as is) opens only
 // to fix a broken file. The text is the single source of truth: every change on the board is written into it whole
 // (shared/canvasdoc.js — one node or edge per line, unknown fields kept), the board is drawn from it again.
-// Undo on the board — its own stack of texts; text edits made by hand start it anew.
+// Undo on the board — its own stack of texts, no depth limit; text edits made by hand start it anew.
 // Drawings and shapes are nodes of MDhub's own types "drawing" and "shape" (the format has none): other programs skip them.
 // Outwardly — the same shape as the editor (el, value, reset, focus, shown…), so main.js keeps it in the tab list.
 import { h, showMenu, closeMenu } from './dom.js';
@@ -16,7 +16,7 @@ import { renderMarkdown } from './mdpreview.js';
 import { toggleTask, clipboardImages } from './mdcommands.js';
 import { SHAPE_GROUPS, SHAPE_NAMES, SHAPE_KINDS, shapePath, defaultSize } from './shared/shapes.js';
 
-const ZMIN = 0.1, ZMAX = 4, GRID = 24, CARD_W = 260, CARD_H = 120, UNDO_MAX = 200;
+const ZMIN = 0.1, ZMAX = 4, GRID = 24, CARD_W = 260, CARD_H = 120;
 const RESIZE = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
 const LONG_PRESS = 550, DOUBLE_TAP = 320, INK = '#e6e6e6', W_MIN = 1, W_MAX = 100;
 /** Where tree drags put the path (tree.js) — a file from the project, not files from the system. */
@@ -155,7 +155,10 @@ export function createCanvasTab(text, createText, hooks) {
   const shapeActs = group(styleBtn('outline', t('Outline')), styleBtn('fill', t('Fill')), shapeSwatches, shapeWidths);
   // the text of the file opens only to fix a broken file (the error on the board); back — «Холст»
   const textActs = group(btn('canvas', t('Canvas'), () => setMode('canvas'), t('Canvas')), btn('braces', t('Format'), () => formatText(), t('Format')));
-  const bar = h('div', { class: 'imgbar jv-bar' }, h('div', { class: 'tbar' }, group(tools.select, tools.pen, tools.eraser, tools.shape), colorActs, penActs, shapeActs, boardActs, selActs, zoomActs, textActs));
+  // undo / redo: on the board — its stack, in the text — the text history; for the whole time the tab is open
+  const undoBtn = btn('undo', t('Undo (Ctrl+Z)'), () => histStep(false)), redoBtn = btn('redo', t('Redo (Ctrl+Y)'), () => histStep(true));
+  const histActs = group(undoBtn, redoBtn);
+  const bar = h('div', { class: 'imgbar jv-bar' }, h('div', { class: 'tbar' }, histActs, group(tools.select, tools.pen, tools.eraser, tools.shape), colorActs, penActs, shapeActs, boardActs, selActs, zoomActs, textActs));
 
   // ---------- board ----------
   const edgesSvg = svgEl('svg', { class: 'cv-edges' });
@@ -180,6 +183,7 @@ export function createCanvasTab(text, createText, hooks) {
   function onText() {
     hooks.change();
     undoStack.length = 0; redoStack.length = 0; // edited by hand in the text
+    syncHist();
     if (mode === 'text') { hooks.status(); return; }
     reparse(); render();
   }
@@ -196,7 +200,6 @@ export function createCanvasTab(text, createText, hooks) {
     const same = merge && lastMerge?.key === merge && now - lastMerge.at < 1000 && undoStack.length;
     lastMerge = merge ? { key: merge, at: now } : null;
     if (!same) undoStack.push(before);
-    if (undoStack.length > UNDO_MAX) undoStack.shift();
     redoStack.length = 0;
     setText(next);
   }
@@ -211,6 +214,22 @@ export function createCanvasTab(text, createText, hooks) {
   }
   function undo() { if (undoStack.length) { redoStack.push(txt.value); setText(undoStack.pop()); } }
   function redo() { if (redoStack.length) { undoStack.push(txt.value); setText(redoStack.pop()); } }
+  /**
+   * The «Отменить» / «Повторить» buttons. A card or label being typed is finished first: the typed text is the step
+   * «Отменить» takes back; an empty draft just goes away; an edit without changes — the previous step is undone.
+   */
+  function histStep(forward) {
+    if (mode === 'text') { if (forward) txt.redo(); else txt.undo(); syncHist(); return; }
+    const ed = editing, depth = undoStack.length;
+    if (ed) finishEdit();
+    if (forward) redo();
+    else if (!ed || undoStack.length > depth || !ed.draft) undo();
+    syncHist();
+  }
+  function syncHist() {
+    undoBtn.disabled = mode === 'text' ? !txt.canUndo : !undoStack.length && !editing;
+    redoBtn.disabled = mode === 'text' ? !txt.canRedo : !redoStack.length;
+  }
   function setMode(m) {
     if (editing) finishEdit();
     if (m === 'canvas') reparse();
@@ -252,6 +271,7 @@ export function createCanvasTab(text, createText, hooks) {
     const groupsOnly = onlyGroups();
     groupBtn.hidden = groupsOnly; ungroupBtn.hidden = !groupsOnly;
     textActs.hidden = board;
+    syncHist();
     stage.dataset.tool = tool;
     renderPen(); renderShapeActs();
     if (!board) txt.shown();
@@ -959,6 +979,7 @@ export function createCanvasTab(text, createText, hooks) {
     const area = h(group ? 'input' : 'textarea', { class: group ? 'cv-gedit' : shape ? 'cv-edit cv-sedit' : 'cv-edit', spellcheck: prefs.spell ? 'true' : 'false', placeholder: group ? t('Group label') : '' });
     area.value = String((group ? n.label : n.text) ?? '');
     editing = { id, area, draft, group, shape, h: C.rect(n).h };
+    syncHist();
     area.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Escape' || (e.key === 'Enter' && (group || e.ctrlKey || e.metaKey))) { e.preventDefault(); finishEdit(); stage.focus({ preventScroll: true }); }
@@ -1007,6 +1028,7 @@ export function createCanvasTab(text, createText, hooks) {
     input.value = e.label ?? '';
     const box = h('div', { class: 'cv-elabel editing' }, input);
     editing = { edge: id, area: input, box };
+    syncHist();
     input.addEventListener('keydown', (ev) => {
       ev.stopPropagation();
       if (ev.key === 'Enter' || ev.key === 'Escape') { ev.preventDefault(); finishEdit(); stage.focus({ preventScroll: true }); }

@@ -92,6 +92,9 @@ export function createEditor(text, hooks) {
     },
     get selectedText() { const s = area.value.slice(area.selectionStart, area.selectionEnd); return s.includes('\n') ? '' : s; },
     cmd(name, ...args) { if (!unwrapActive(f, name, args)) commands[name](f, ...args); },
+    // the browser undo history of the field (execCommand edits are in it too); whether there is something to undo is unknown
+    undo() { area.focus(); document.execCommand('undo'); },
+    redo() { area.focus(); document.execCommand('redo'); },
     linkInfo() { return linkInfo(f); },
     get caretInfo() {
       const v = area.value, before = v.slice(0, area.selectionStart), from = before.lastIndexOf('\n') + 1, end = v.indexOf('\n', from);

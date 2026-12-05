@@ -16,6 +16,8 @@ export default {
   'Italic (Ctrl+I). Lit — italic at the caret, a click removes it': 'Курсив (Ctrl+I). Подсвечен — курсив под курсором, нажатие снимает',
   'Strikethrough. Lit — strikethrough at the caret, a click removes it': 'Зачёркнутый. Подсвечен — зачёркнуто под курсором, нажатие снимает',
   'Code: inline, or a block if several lines are selected. Lit — the caret is in code, a click removes it': 'Код: строчный или блоком, если выделено несколько строк. Подсвечен — курсор в коде, нажатие снимает',
+  'Undo (Ctrl+Z)': 'Отменить (Ctrl+Z)',
+  'Redo (Ctrl+Y)': 'Повторить (Ctrl+Y)',
   'Bulleted list': 'Маркированный список',
   'Numbered list': 'Нумерованный список',
   'Checklist': 'Список с флажками',

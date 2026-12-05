@@ -938,6 +938,8 @@ const toolbar = buildToolbar($('#toolbar'), (name, ...args) => tab()?.ed.cmd(nam
       d?.ed.focus();
     },
   } : null,
+  undo: () => docTab()?.ed.undo(),
+  redo: () => docTab()?.ed.redo(),
   outline: { shown: () => outlineOn, toggle: () => setOutline(!outlineOn) },
   marks: editorKind === 'codemirror' ? {
     shown: () => !hideMarks,

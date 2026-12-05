@@ -1,11 +1,13 @@
-// Editor toolbar: a row of groups — an icon in a rounded square, insert buttons also get a label; on the left a line style
-// picker (plain text / headings) in a frame, on the right icons only: «Орфография» (Spelling), «Разметка» (Markdown) and the
+// Editor toolbar: a row of groups — an icon in a rounded square, insert buttons also get a label; on the left undo / redo
+// and a line style picker (plain text / headings) in a frame, on the right icons only: «Орфография» (Spelling), «Разметка» (Markdown) and the
 // document outline panel. CSS hides labels when cramped.
 import { h } from './dom.js';
 import { t } from './i18n.js';
 
 // Icons are 24×24 line drawings, drawn in the button's text color. A string is a single path; an array is several.
 const ICONS = {
+  undo: ['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11'],
+  redo: ['M15 14l5-5-5-5', 'M20 9H9.5a5.5 5.5 0 0 0 0 11H13'],
   code: 'M8.5 7 3.5 12l5 5M15.5 7l5 5-5 5',
   link: ['M10 13.5a4.5 4.5 0 0 0 6.6.4l2.6-2.6a4.5 4.5 0 0 0-6.4-6.4l-1.4 1.4', 'M14 10.5a4.5 4.5 0 0 0-6.6-.4l-2.6 2.6a4.5 4.5 0 0 0 6.4 6.4l1.4-1.4'],
   image: ['M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z', 'M4 16.5l4.5-4.5 4 4 2.5-2.5 5 5', 'M15.5 9h.01'],
@@ -126,7 +128,10 @@ export function buildToolbar(el, run, special) {
 
   const indentBtn = (more) => { const b = btn(more ? 'indentMore' : 'indentLess', more ? t('Increase indent (Tab)') : t('Decrease indent (Shift+Tab)'), () => run('indent', more)); b.disabled = true; return b; };
   const indentLess = indentBtn(false), indentMore = indentBtn(true);
+  // undo / redo — the editor history for the whole time the tab is open (a phone has no Ctrl+Z)
+  const undoBtn = btn('undo', t('Undo (Ctrl+Z)'), special.undo), redoBtn = btn('redo', t('Redo (Ctrl+Y)'), special.redo);
   const bar = h('div', { class: 'tbar', onmousedown: keep }, // a click past the buttons (or on disabled ones) does not take focus away from the text
+    group('', undoBtn, redoBtn),
     group('', block(styleBtn)),
     group('',
       mark('b', btn(glyph('b', t('B')), t('Bold (Ctrl+B). Lit — the text at the caret is bold, a click removes it'), () => run('wrap', '**'))),
@@ -173,6 +178,7 @@ export function buildToolbar(el, run, special) {
     for (const b of blockOnly) b.disabled = !!c.cell;
     indentMore.disabled = !!c.cell || !c.indent?.more;
     indentLess.disabled = !!c.cell || !c.indent?.less;
+    undoBtn.disabled = c.undo === false; redoBtn.disabled = c.redo === false;
     if (c.cell) closeMenu();
     showSpell();
     showOutline();

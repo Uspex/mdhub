@@ -39,7 +39,10 @@ export function createJsonTab(text, createText, hooks) {
     btn('search', t('Search the tree (Ctrl+F)'), () => openFind()), btn('expand', t('Expand all'), () => { expandAll(); render(); }), btn('collapse', t('Collapse all'), () => { open.clear(); open.add(key([])); render(); }));
   const tableActs = group('', btn('plus', t('Add a row at the end'), () => addRow(), t('Row')));
   const textActs = group('', btn('braces', t('Format: one value per line, the file\'s indent'), () => format(), t('Format')));
-  const bar = h('div', { class: 'imgbar jv-bar' }, h('div', { class: 'tbar' }, group('', views.tree, views.table, views.text), treeActs, tableActs, textActs));
+  // undo / redo — the history of the text, common to all three views, for the whole time the tab is open
+  const undoBtn = btn('undo', t('Undo (Ctrl+Z)'), () => histStep(false)), redoBtn = btn('redo', t('Redo (Ctrl+Y)'), () => histStep(true));
+  const histActs = group('', undoBtn, redoBtn);
+  const bar = h('div', { class: 'imgbar jv-bar' }, h('div', { class: 'tbar' }, histActs, group('', views.tree, views.table, views.text), treeActs, tableActs, textActs));
 
   const treeEl = h('div', { class: 'jv-pane jv-tree', tabindex: '0' });
   const tableEl = h('div', { class: 'jv-pane jv-table', tabindex: '-1' });
@@ -72,8 +75,15 @@ export function createJsonTab(text, createText, hooks) {
     render();
     focus();
   }
+  function histStep(redo) {
+    if (editing) editing.cancel(); // an unfinished inline edit is dropped
+    if (redo) txt.redo(); else txt.undo();
+    syncHist();
+  }
+  function syncHist() { undoBtn.disabled = !txt.canUndo; redoBtn.disabled = !txt.canRedo; }
   function onText() {
     hooks.change();
+    syncHist();
     if (view === 'text') { reparse(); hooks.status(); return; }
     if (!renderQueued) { renderQueued = true; queueMicrotask(() => { renderQueued = false; reparse(); render(); }); }
   }
@@ -85,6 +95,7 @@ export function createJsonTab(text, createText, hooks) {
     for (const [v, b] of Object.entries(views)) { b.classList.toggle('on', v === view); b.setAttribute('aria-pressed', String(v === view)); }
     views.tree.disabled = !!error;
     views.table.disabled = !!error || !(tablePath && J.isArrayOfObjects(J.nodeAt(root, tablePath))) && !defaultTable();
+    syncHist();
     treeActs.hidden = view !== 'tree'; tableActs.hidden = view !== 'table'; textActs.hidden = view !== 'text';
     const showErr = view !== 'text' && error;
     errEl.hidden = !showErr;
