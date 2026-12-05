@@ -418,23 +418,88 @@ function exitBefore(state, pos, kinds = EDGE_ALL) {
   for (const b of boxesAround(state, pos, kinds)) if (b.cs === p) p = b.from;
   return p;
 }
+// A typing streak: where the last typed text ends; null after the caret was put by a click, a tap, arrows, a button.
+const typedAt = StateField.define({
+  create: () => null,
+  update(v, tr) {
+    if (tr.isUserEvent('input.type')) return tr.state.selection.main.head;
+    return tr.docChanged || tr.selection ? null : v;
+  },
+});
+// Typing on in bold, italic, strikethrough (task 58): a space typed at the end of the formatting during a typing streak
+// goes outside (inside it would break the markup), but the formatting goes on — the next word is pulled into it:
+// «**слово** д» → «**слово д**». { from, to — the closing marks, after — where the next word starts }.
+const setCarry = StateEffect.define();
+const carry = StateField.define({
+  create: () => null,
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(setCarry)) return e.value;
+    if (!v || !tr.isUserEvent('input.type')) return tr.docChanged || tr.selection ? null : v;
+    return { from: tr.changes.mapPos(v.from, -1), to: tr.changes.mapPos(v.to, -1), after: tr.changes.mapPos(v.after, -1) };
+  },
+});
+/** The carry is still good at pos: the closing marks, then spaces, then the word typed since them (no spaces). */
+function carryAt(state, pos) {
+  const c = state.field(carry, false);
+  if (!c || pos < c.after) return null;
+  const marks = state.sliceDoc(c.from, c.to), gap = state.sliceDoc(c.to, c.after), typed = state.sliceDoc(c.after, pos);
+  return /^[*~_]+$/.test(marks) && /^[ \u00a0]+$/.test(gap) && !/\s/.test(typed) ? { ...c, marks, typed } : null;
+}
+/** The closing marks c go to the end of [from, to] replaced by text (+ ws after them): the word joins the formatting. */
+function pullIn(view, c, from, to, text, ws = '') {
+  const end = from - (c.to - c.from) + text.length; // the caret: after the word, before the moved marks
+  view.dispatch({
+    changes: [{ from: c.from, to: c.to }, { from, to, insert: text + c.marks + ws }],
+    selection: { anchor: ws ? end + c.marks.length + ws.length : end },
+    effects: setCarry.of(ws ? { from: end, to: end + c.marks.length, after: end + c.marks.length + ws.length } : null),
+    scrollIntoView: true, userEvent: 'input.type',
+  });
+}
+/** A phone keyboard finished the word without a space (the composition ended) — the word joins the formatting. */
+function settleCarry(view) {
+  const sel = single(view.state);
+  if (view.composing || !sel?.empty) return;
+  const c = carryAt(view.state, sel.head);
+  if (c?.typed) pullIn(view, c, sel.head, sel.head, '');
+}
+const carrySettle = ViewPlugin.fromClass(class {
+  constructor(view) {
+    this.view = view; this.ctx = null;
+    this.end = () => setTimeout(() => { if (this.view.dom.isConnected) settleCarry(this.view); }, 60);
+    view.contentDOM.addEventListener('compositionend', this.end);
+    this.attach();
+  }
+  attach() { // Android: the input goes through EditContext, its composition events are its own
+    const ctx = this.view.contentDOM.editContext;
+    if (ctx && ctx !== this.ctx) { this.ctx?.removeEventListener('compositionend', this.end); ctx.addEventListener('compositionend', this.end); this.ctx = ctx; }
+  }
+  update() { this.attach(); }
+  destroy() { this.view.contentDOM.removeEventListener('compositionend', this.end); this.ctx?.removeEventListener('compositionend', this.end); }
+});
 /**
  * A space typed at the edge of bold, italic, strikethrough or a link's text goes outside it: inside it would break the
  * markup (or lengthen the link). A phone keyboard often sends the word together with the space (a suggestion, an
- * autocorrection): \u00ab\u0441\u043b\u0432\u043e\u00bb \u2192 \u00ab\u0441\u043b\u043e\u0432\u043e \u00bb \u2014 then the word stays inside and only the trailing space goes out.
+ * autocorrection): «слво» → «слово » — then the word stays inside and only the trailing space goes out.
+ * Typed on from inside the formatting (a streak, not a click) — the formatting goes on with the next word (carry).
  */
 const spaceOutside = EditorView.inputHandler.of((view, from, to, text) => {
-  const ws = /[ \u00a0]+$/.exec(text)?.[0];
-  if (!ws) return false;
-  const sel = single(view.state);
+  const state = view.state, sel = single(state);
   if (!sel?.empty || sel.head < from || sel.head > to) return false; // typing over a selection — as usual
-  const word = text.slice(0, text.length - ws.length);
-  let p = exitAfter(view.state, to, EDGE_SPACE);
-  if (p === to && !word && from === to) p = exitBefore(view.state, from, EDGE_SPACE);
+  const ws = /[ \u00a0]+$/.exec(text)?.[0] ?? '', word = text.slice(0, text.length - ws.length);
+  // the word after a carried space: a letter at once (a phone keyboard while it composes — when the word is done)
+  const c = carryAt(state, from);
+  if (c && !/\s/.test(word) && (c.typed || word) && (ws || !view.composing)) { pullIn(view, c, from, to, word, ws); return true; }
+  if (!ws) return false;
+  let p = exitAfter(state, to, EDGE_SPACE);
+  if (p === to && !word && from === to) p = exitBefore(state, from, EDGE_SPACE);
   if (p === to || (p < from && word)) return false;
   const changes = p < from ? [{ from: p, insert: ws }] : [{ from, to, insert: word }, { from: p, insert: ws }];
   const end = p < from ? p + ws.length : p - (to - from) + word.length + ws.length;
-  view.dispatch({ changes, selection: { anchor: end }, scrollIntoView: true, userEvent: 'input.type' });
+  // a streak inside bold, italic, strikethrough (not a link) — the formatting goes on
+  const goOn = p > to && state.field(typedAt, false) === sel.head && exitAfter(state, to, EDGE_TEXT) === p;
+  const marksAt = from + word.length;
+  view.dispatch({ changes, selection: { anchor: end }, scrollIntoView: true, userEvent: 'input.type',
+    effects: setCarry.of(goOn ? { from: marksAt, to: marksAt + (p - to), after: end } : null) });
   return true;
 });
 /**
@@ -446,6 +511,12 @@ function enterOutOfMarks(view) {
   const state = view.state, sel = single(state);
   if (!sel?.empty) return false;
   const pos = sel.head;
+  // a word typed after a carried space (a phone keyboard: not pulled in yet) joins the formatting before the break
+  const c = carryAt(state, pos);
+  if (c?.typed) { // the marks move after the word, the caret after them — the regular Enter breaks the line outside
+    view.dispatch({ changes: [{ from: c.from, to: c.to }, { from: pos, insert: c.marks }], selection: { anchor: pos }, effects: setCarry.of(null), userEvent: 'input' });
+    return false;
+  }
   let p = exitAfter(state, pos, EDGE_ENTER);
   if (p === pos) p = exitBefore(state, pos, EDGE_ENTER);
   if (p !== pos) { view.dispatch({ selection: { anchor: p } }); return false; }
@@ -631,7 +702,14 @@ function decorate(view, hideMarks, hooks) {
           replace(Decoration.replace({ widget: new ImageWidget(hooks.imageUrl?.(src) ?? null, alt, src, node.to - node.from, hooks) }), node.from, node.to);
           return false;
         }
-        if (INLINE_MARK.has(name)) { if (isInlineMark(node.node)) replace(hidden, node.from, node.to); return; }
+        // a link: «[» and the whole tail «](address "title")» — one hidden piece each; separate pieces for «](», the address
+        // and «)» let a click to the right of the line put the caret between them — typing went into the address (task 57)
+        if (name === 'Link' && node.node.getChild('URL')) {
+          const m = node.node.getChildren('LinkMark');
+          if (m.length >= 3) { replace(hidden, m[0].from, m[0].to); replace(hidden, m[1].from, node.to); }
+          return;
+        }
+        if (INLINE_MARK.has(name)) { if (isInlineMark(node.node) && node.node.parent?.name !== 'Link') replace(hidden, node.from, node.to); return; }
         if (name === 'HorizontalRule') { replace(rule, node.from, node.to); return; }
         if (name !== 'HeaderMark' && name !== 'QuoteMark' && name !== 'ListMark' && name !== 'TaskMarker') return;
         const n = node.node, end = prefixTo(doc, n);
@@ -676,7 +754,7 @@ function decorations(hideMarks, hooks) {
     update: (value, tr) => (tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state) ? blockDecorations(tr.state, hooks) : value),
     provide: (f) => EditorView.decorations.from(f),
   });
-  return [inline, blocks, EditorView.atomicRanges.of((view) => view.plugin(inline)?.atomic ?? Decoration.none), hiddenKeys, caretAfterPrefix, spaceOutside];
+  return [inline, blocks, EditorView.atomicRanges.of((view) => view.plugin(inline)?.atomic ?? Decoration.none), hiddenKeys, caretAfterPrefix, typedAt, carry, carrySettle, spaceOutside];
 }
 
 /**
