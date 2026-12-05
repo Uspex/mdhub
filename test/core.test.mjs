@@ -586,6 +586,27 @@ test('list indent: nest under the sibling text, back to the parent, sub-items mo
   assert.deepEqual(r.out, ['- a\n- b', 4, 4], 'a caret inside the removed indent stays at the start of the line');
 });
 
+test('bold, italic and strikethrough together: buttons add up, each one removes only itself', async () => {
+  const { commands } = await import('../public/js/mdcommands.js');
+  // applies the marks one after another to the selection the previous one left
+  const run = (value, s, e, ...marks) => {
+    const fld = { value, selectionStart: s, selectionEnd: e,
+      replace(a, b, text, selA = text.length, selB = selA) { this.value = this.value.slice(0, a) + text + this.value.slice(b); this.selectionStart = a + selA; this.selectionEnd = a + selB; } };
+    for (const m of marks) commands.wrap(fld, m);
+    return [fld.value, fld.value.slice(fld.selectionStart, fld.selectionEnd)];
+  };
+  assert.deepEqual(run('a word b', 2, 6, '**', '*'), ['a ***word*** b', 'word'], 'bold, then italic — both');
+  assert.deepEqual(run('a word b', 2, 6, '*', '**'), ['a ***word*** b', 'word'], 'italic, then bold — both');
+  assert.deepEqual(run('a word b', 2, 6, '**', '*', '~~'), ['a ***~~word~~*** b', 'word'], 'all three');
+  assert.deepEqual(run('a word b', 2, 6, '~~', '**', '*'), ['a ~~***word***~~ b', 'word'], 'strikethrough first');
+  assert.deepEqual(run('a ***word*** b', 5, 9, '*'), ['a **word** b', 'word'], 'italic off — bold stays');
+  assert.deepEqual(run('a ***word*** b', 5, 9, '**'), ['a *word* b', 'word'], 'bold off — italic stays');
+  assert.deepEqual(run('a **word** b', 4, 8, '**'), ['a word b', 'word'], 'bold off');
+  assert.deepEqual(run('a *word* b', 3, 7, '*'), ['a word b', 'word'], 'italic off');
+  assert.deepEqual(run('a **word** b', 2, 10, '*'), ['a ***word*** b', '**word**'], 'the selection with the bold marks — italic around');
+  assert.deepEqual(run('a ***word*** b', 2, 12, '*'), ['a **word** b', '**word**'], 'the selection with «***» — italic off');
+});
+
 test('ordered list shift: numbers of the new nested list, the rest of the old one, back out', async () => {
   const { commands } = await import('../public/js/mdcommands.js');
   const run = (value, line, more, lineEnd = line) => {

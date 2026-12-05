@@ -158,11 +158,21 @@ export function indentInfo(f) {
 
 const MARK = /^(\s*)(?:[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> )?/;
 const LIST = { bullet: /^\s*[-*+] (?!\[[ xX]\] )/, ordered: /^\s*\d+[.)] /, task: /^\s*[-*+] \[[ xX]\] /, quote: /^\s*> / };
+// Marks of one repeated sign («*», «**», «~~», «`») count by the whole run: «*» next to «**» is half of bold, not italic,
+// so the button adds italic (***text***) instead of breaking bold. «***» is bold and italic together.
+const runBack = (v, p, ch) => { let n = 0; while (p - n > 0 && v[p - n - 1] === ch) n++; return n; };
+const runFwd = (v, p, ch) => { let n = 0; while (p + n < v.length && v[p + n] === ch) n++; return n; };
+/** The run of n signs holds the mark a: exactly a, or «***» for «*» and «**». */
+const holds = (a, n) => n === a.length || (a[0] === '*' && n === 3);
 export const commands = {
   wrap(f, a, b = a, placeholder = tr('text')) {
     const v = f.value, s = f.selectionStart, e = f.selectionEnd, sel = v.slice(s, e);
-    if (sel.length >= a.length + b.length && sel.startsWith(a) && sel.endsWith(b)) return f.replace(s, e, sel.slice(a.length, sel.length - b.length), 0, sel.length - a.length - b.length);
-    if (v.slice(s - a.length, s) === a && v.slice(e, e + b.length) === b) return f.replace(s - a.length, e + b.length, sel, 0, sel.length);
+    const run = a === b && /^(.)\1*$/.test(a) ? a[0] : null; // a mark of one repeated sign
+    const inside = run ? holds(a, runFwd(sel, 0, run)) && holds(a, runBack(sel, sel.length, run)) && sel.length > 2 * runFwd(sel, 0, run)
+      : sel.startsWith(a) && sel.endsWith(b);
+    if (sel.length >= a.length + b.length && inside) return f.replace(s, e, sel.slice(a.length, sel.length - b.length), 0, sel.length - a.length - b.length);
+    const around = run ? holds(a, runBack(v, s, run)) && holds(a, runFwd(v, e, run)) : v.slice(s - a.length, s) === a && v.slice(e, e + b.length) === b;
+    if (around) return f.replace(s - a.length, e + b.length, sel, 0, sel.length);
     const inner = sel || placeholder;
     f.replace(s, e, a + inner + b, a.length, a.length + inner.length);
   },
