@@ -62,9 +62,10 @@ export function createTree(el, cb, favEl = null) {
     r.onclick = () => {
       selected = node.path;
       if (isDir) { expanded.has(node.path) ? expanded.delete(node.path) : expanded.add(node.path); saveExpanded(); }
-      else cb.open(node);
+      else cb.open(node, false); // the focus stays in the tree: Delete, F2, Ctrl+X / C / V act on the file
       render();
     };
+    r.ondblclick = () => { if (!isDir) cb.open(node, true); }; // the file and the caret into its text
     r.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); selected = node.path; render(); cb.menu(node, e.clientX, e.clientY); };
     r.ondragstart = (e) => {
       dragFav = false;
@@ -362,7 +363,22 @@ export function createTree(el, cb, favEl = null) {
     else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.code === 'KeyX' || e.code === 'KeyC')) {
       e.preventDefault(); cb.key(node, e.code === 'KeyX' ? 'cut' : 'copy'); // Ctrl+V — the paste event (main.js)
     } else if (e.key === 'Escape' && cutPath) cb.key(node, 'unclip');
-    else if (e.key === 'Delete') { e.preventDefault(); cb.key(node, 'delete'); }
+    else if (e.key === 'Delete') {
+      e.preventDefault();
+      // after the deletion the next row (or the one above) is selected and the focus is back in the tree — Delete again goes on
+      const rows = [...el.querySelectorAll('.row')].map((r) => r.dataset.path), i = rows.indexOf(node.path);
+      const near = [...rows.slice(i + 1), ...rows.slice(0, i).reverse()].filter((x) => !isInside(x, node.path));
+      Promise.resolve(cb.key(node, 'delete')).finally(() => {
+        if (byPath.has(node.path)) { el.focus({ preventScroll: true }); return; } // cancelled
+        const next = near.find((x) => byPath.has(x));
+        if (next) { selected = next; render(); }
+        el.focus({ preventScroll: true });
+      });
+    }
+    else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      if (node.type === 'dir') { expanded.has(node.path) ? expanded.delete(node.path) : expanded.add(node.path); saveExpanded(); render(); } else cb.open(node, true);
+    }
   };
 
   return {

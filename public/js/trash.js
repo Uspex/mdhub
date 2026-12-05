@@ -72,7 +72,7 @@ export function openTrash({ project, title, onRestored, onChange, fail }) {
   };
   const row = (x) => {
     const name = x.path.split('/').pop();
-    const meta = [x.path, x.type === 'dir' ? tn(x.files, '{n} file', '{n} files') : null, sizeText(x.size), SOURCE[x.source]?.()].filter(Boolean).join(' · ');
+    const meta = [x.path, x.type === 'dir' ? tn(x.files, '{n} file', '{n} files') : x.images ? tn(x.images, 'with {n} image', 'with {n} images') : null, sizeText(x.size), SOURCE[x.source]?.()].filter(Boolean).join(' · ');
     const restore = h('button', { class: 'tb', type: 'button', text: t('Restore'), onclick: async () => {
       restore.disabled = true;
       let r;

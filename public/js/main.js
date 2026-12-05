@@ -38,7 +38,8 @@ useOwnSpell(OWN_SPELL);
 // «Показывать все файлы» (Show all files): folders without md and other files in the tree (default: md only)
 let showAll = localStorage.getItem('mdhub:allfiles') === '1';
 const tree = createTree($('#tree'), {
-  open: (node) => (node.type === 'asset' ? openAsset(node) : openFile(node.path)),
+  // focus: false — a single click: the file opens, the focus stays in the tree; true — double click or Enter: the caret into the text
+  open: (node, focus = true) => (node.type === 'asset' ? openAsset(node, focus) : openFile(node.path, focus || 'tree')),
   menu: nodeMenu,
   move: moveNode,
   copy: copyNode,
@@ -255,8 +256,16 @@ function activate(path, focus = true) {
   renderTabs();
   if (focus && !narrow()) tab()?.ed.focus();
 }
+const opening = new Map(); // path → the open in progress: a double click must not make two tabs of one file
+/** show: true — open and put the caret into it; 'tree' — open, the focus stays in the tree (Delete, F2 work there); false — in the background. */
 async function openFile(path, show = true) {
-  if (tab(path)) { if (show) { activate(path); if (narrow()) showTree(false); } return; }
+  if (opening.has(path)) await opening.get(path).catch(() => {});
+  if (tab(path)) { if (show) { activate(path, show !== 'tree'); if (narrow()) showTree(false); } return; }
+  const job = openNew(path, show);
+  opening.set(path, job);
+  try { await job; } finally { opening.delete(path); }
+}
+async function openNew(path, show) {
   if (isImage(path)) return openImage(path, show);
   if (isJson(path)) return openJson(path, show);
   if (isCanvas(path)) return openCanvas(path, show);
@@ -268,7 +277,7 @@ async function openFile(path, show = true) {
   d.ed.el.hidden = true;
   $('#editors').append(d.ed.el);
   S.tabs.push(d);
-  if (show) { activate(path); if (narrow()) showTree(false); } else renderTabs();
+  if (show) { activate(path, show !== 'tree'); if (narrow()) showTree(false); } else renderTabs();
 }
 /** JSON — a tab with tree, table and text views (jsonview.js); saving and edits on disk — as for documents. */
 async function openJson(path, show = true) {
@@ -282,7 +291,7 @@ async function openJson(path, show = true) {
   d.ed.el.hidden = true;
   $('#editors').append(d.ed.el);
   S.tabs.push(d);
-  if (show) { activate(path); if (narrow()) showTree(false); } else renderTabs();
+  if (show) { activate(path, show !== 'tree'); if (narrow()) showTree(false); } else renderTabs();
 }
 /** A canvas (task 34) — the board and the text of the file (canvasview.js); saving and edits on disk — as for documents. */
 async function openCanvas(path, show = true) {
@@ -305,7 +314,7 @@ async function openCanvas(path, show = true) {
   d.ed.el.hidden = true;
   $('#editors').append(d.ed.el);
   S.tabs.push(d);
-  if (show) { activate(path); if (narrow()) showTree(false); } else renderTabs();
+  if (show) { activate(path, show !== 'tree'); if (narrow()) showTree(false); } else renderTabs();
 }
 /** An image opens as a tab, like a document: a zoomable view and file actions on its own toolbar (imgview.js). */
 async function openImage(path, show = true) {
@@ -322,7 +331,7 @@ async function openImage(path, show = true) {
   im.ed.el.hidden = true;
   $('#editors').append(im.ed.el);
   S.tabs.push(im);
-  if (show) { activate(path); if (narrow()) showTree(false); } else renderTabs();
+  if (show) { activate(path, show !== 'tree'); if (narrow()) showTree(false); } else renderTabs();
 }
 /** Link to an image — into the last opened document as a separate paragraph at the caret; caption — the file name. */
 function insertImageLink(img) {
@@ -623,7 +632,10 @@ async function removeNode(node) {
   const text = isDir
     ? t('Folder "{title}" ({path}) with all its contents will be moved to the project trash .mdhub_trash. Links to its files in other documents will remain and stop working.', p)
     : t('File "{title}" ({path}) will be moved to the project trash .mdhub_trash. Links to it in other documents will remain and stop working.', p);
-  if (!(await confirmDialog({ title: t('Deletion'), text, okLabel: t('Delete'), danger: true }))) return;
+  // images in its img folder that no other document uses go to the trash with it (store.ownImages)
+  const own = isDir ? 0 : await api.ownImages(S.project, node.path).then((r) => r.images.length, () => 0);
+  const more = own ? ` ${tn(own, 'Along with it: {n} image used nowhere else.', 'Along with it: {n} images used nowhere else.')}` : '';
+  if (!(await confirmDialog({ title: t('Deletion'), text: text + more, okLabel: t('Delete'), danger: true }))) return;
   try {
     await flushAll();
     await api.remove(S.project, node.path);
@@ -677,8 +689,8 @@ function setShowAll(on) {
 }
 /** Address of a project file for viewing (images; /files serves only those). */
 const fileUrl = (p) => `/files/${encodeURIComponent(S.project)}/${p.split('/').map(encodeURIComponent).join('/')}`;
-function openAsset(node) {
-  if (isImage(node.name)) openFile(node.path);
+function openAsset(node, focus = true) {
+  if (isImage(node.name)) openFile(node.path, focus || 'tree');
   else toast(t('MDhub opens only .md files and images. Path: {path}', { path: node.path }));
 }
 /** Image from a document («Открыть» (Open), double click): its address /files/<project>/<path> → image tab. */

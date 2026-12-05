@@ -27,6 +27,7 @@ const real = {
   move: (project, from, toDir, opts = {}) => call('POST', '/api/move', { project, from, toDir, ...opts }),
   copy: (project, from, toDir, opts = {}) => call('POST', '/api/copy', { project, from, toDir, ...opts }),
   remove: (project, path) => call('POST', '/api/delete', { project, path }),
+  ownImages: (project, path) => call('GET', `/api/delete/images?${qs({ project, path })}`),
   favorites: (project, paths) => call('POST', '/api/favorites', { project, paths }),
   trash: (project) => call('GET', `/api/trash?${qs({ project })}`),
   trashPreview: (project, id) => call('GET', `/api/trash/preview?${qs({ project, id })}`),

@@ -302,6 +302,72 @@ test('trash: list, restore with title, folder as one item, busy name, delete for
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('deleting a document takes its own images along: trash item, restore, delete forever', () => {
+  const root = sandbox();
+  const w = (p, c) => { fs.mkdirSync(path.dirname(path.join(root, ...p.split('/'))), { recursive: true }); fs.writeFileSync(path.join(root, ...p.split('/')), c); };
+  const has = (p) => fs.existsSync(path.join(root, ...p.split('/')));
+  // own: a.png (md link), b.png (HTML); shared: s.png (link from another md), j.png (named in json), k.png ([[k.png]]),
+  // c.png (canvas card); not in img next to the doc: up.png; missing: z.png
+  w('notes/doc.md', '![a](img/a.png)\n<img src="img/b.png">\n![s](img/s.png) ![j](img/j.png) ![k](img/k.png) ![c](img/c.png) ![u](../up.png) ![z](img/z.png)\n`![x](img/x.png)`\n');
+  for (const n of ['a', 'b', 's', 'j', 'k', 'c', 'x']) w(`notes/img/${n}.png`, n);
+  w('up.png', 'u');
+  w('other.md', '![s](notes/img/s.png) [[k.png]]\n');
+  w('data.json', '{ "icon": "j.png" }\n');
+  w('board.canvas', '{"nodes":[{"id":"1","type":"file","file":"notes/img/c.png","x":0,"y":0,"width":10,"height":10}],"edges":[]}\n');
+  store.setTitle(root, 'notes/doc.md', 'Документ');
+  assert.deepEqual(store.ownImages(root, 'notes/doc.md'), ['notes/img/a.png', 'notes/img/b.png']);
+  const r = store.remove(root, 'notes/doc.md');
+  assert.deepEqual(r.images, ['notes/img/a.png', 'notes/img/b.png']);
+  assert.ok(!has('notes/img/a.png') && !has('notes/img/b.png'), 'own images left the project');
+  for (const n of ['s', 'j', 'k', 'c', 'x']) assert.ok(has(`notes/img/${n}.png`), `${n}.png stays`);
+  assert.ok(has('up.png'));
+  let l = store.trashList(root);
+  assert.equal(l.items.length, 1, 'the images are not separate items');
+  assert.equal(l.items[0].images, 2);
+  assert.equal(l.items[0].size, fs.statSync(path.join(root, ...r.trashed.split('/'))).size + 2);
+  // restore: the images come back; b.png's place is taken by another file — b_2.png, the link follows
+  w('notes/img/b.png', 'other');
+  const back = store.trashRestore(root, l.items[0].id);
+  assert.deepEqual(back, { path: 'notes/doc.md', renamed: false });
+  assert.equal(fs.readFileSync(path.join(root, 'notes', 'img', 'a.png'), 'utf8'), 'a');
+  assert.equal(fs.readFileSync(path.join(root, 'notes', 'img', 'b_2.png'), 'utf8'), 'b');
+  assert.match(fs.readFileSync(path.join(root, 'notes', 'doc.md'), 'utf8'), /<img src="img\/b.png">/, 'HTML is not rewritten');
+  assert.ok(!has(store.TRASH), 'the bin is empty and gone');
+  // a link the restore can rewrite: md link to a busy name
+  w('notes/doc2.md', '![d](img/d.png)\r\n');
+  w('notes/img/d.png', 'd');
+  store.remove(root, 'notes/doc2.md');
+  w('notes/img/d.png', 'busy');
+  store.trashRestore(root, store.trashList(root).items[0].id);
+  assert.equal(fs.readFileSync(path.join(root, 'notes', 'doc2.md'), 'utf8'), '![d](img/d_2.png)\r\n');
+  // the same image already back in place — the trash copy is dropped
+  w('notes/doc3.md', '![e](img/e.png)\n');
+  w('notes/img/e.png', 'e');
+  store.remove(root, 'notes/doc3.md');
+  w('notes/img/e.png', 'e');
+  store.trashRestore(root, store.trashList(root).items[0].id);
+  assert.equal(fs.readFileSync(path.join(root, 'notes', 'doc3.md'), 'utf8'), '![e](img/e.png)\n');
+  assert.ok(!has(store.TRASH));
+  // delete forever: the images go too; an emptied img folder is removed with the deletion
+  w('solo/s.md', '![p](img/p.png)\n');
+  w('solo/img/p.png', 'p');
+  store.remove(root, 'solo/s.md');
+  assert.ok(!has('solo/img'), 'emptied img folder removed');
+  l = store.trashList(root);
+  assert.deepEqual(store.trashDelete(root, [l.items[0].id]), { removed: 1 });
+  assert.ok(!has(store.TRASH));
+  // a canvas takes its own images too
+  w('cv/b.canvas', '{"nodes":[{"id":"1","type":"file","file":"cv/img/q.png","x":0,"y":0,"width":10,"height":10}],"edges":[]}\n');
+  w('cv/img/q.png', 'q');
+  assert.deepEqual(store.remove(root, 'cv/b.canvas').images, ['cv/img/q.png']);
+  // a folder and a json: nothing extra
+  w('j/x.json', '{"a":"img/y.png"}');
+  w('j/img/y.png', 'y');
+  assert.deepEqual(store.remove(root, 'j/x.json').images, []);
+  assert.ok(has('j/img/y.png'));
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('Link dialog: link under the cursor, markup, address without https', async () => {
   const { linkAround, linkMarkup, webHref } = await import('../public/js/shared/links.js');
   const line = 'See [site \\[fresh\\]](https://x.y/a "caption") & ![i](img/a.png) & [[wiki|label]]';

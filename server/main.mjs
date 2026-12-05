@@ -203,6 +203,8 @@ const routes = {
   'POST /api/copy': touched((q, b) => store.copy(projectRoot(b.project), b.from, b.toDir ?? '', { title: b.title, order: b.order })),
   'POST /api/favorites': touched((q, b) => store.setFavorites(projectRoot(b.project), b.paths)),
   'POST /api/delete': touched((q, b) => store.remove(projectRoot(b.project), b.path)),
+  // own images of a document that go to the trash with it (for the confirmation)
+  'GET /api/delete/images': (q) => ({ images: store.ownImages(projectRoot(q.project), String(q.path ?? '')) }),
   // project trash (task 36): list, restore — back to its place, delete forever, empty
   'GET /api/trash': (q) => store.trashList(projectRoot(q.project)),
   'GET /api/trash/preview': (q) => store.trashPreview(projectRoot(q.project), q.id),
