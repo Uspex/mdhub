@@ -179,6 +179,9 @@ input, select, button, textarea { font-family: inherit; font-size: inherit; colo
 .row.drop-after::after { bottom: -2px; }
 .row.drop-inside { background: var(--accent-bg); outline: 1px solid var(--accent-dim); outline-offset: -1px; }
 .row.dragging { opacity: 0.4; }
+/* finger drag (task 55): the lifted row follows the finger; a long press doesn't select text or call the system menu */
+.row.drag-ghost { position: fixed; z-index: 1000; pointer-events: none; margin: 0; opacity: 0.95; background: #323232; border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); }
+@media (pointer: coarse) { #tree .row, #favs .row { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }
 .row.cut { opacity: 0.45; }  /* cut in the tree, waits for a paste */
 .tree-empty { padding: 12px 8px; color: var(--text-faint); line-height: 1.5; }
 

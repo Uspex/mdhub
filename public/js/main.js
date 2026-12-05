@@ -59,13 +59,6 @@ function toggleFavorite(node) {
   const list = tree.favorites();
   tree.setFavorites(tree.isFavorite(node.path) ? list.filter((p) => p !== node.path) : [...list, node.path]);
 }
-/** Finger: the order of favorites — «Выше» / «Ниже» (Move up / Move down) in the menu of a favorites row. */
-function moveFavorite(node, step) {
-  const list = tree.favorites(), i = list.indexOf(node.path), j = i + step;
-  if (i < 0 || j < 0 || j >= list.length) return;
-  [list[i], list[j]] = [list[j], list[i]];
-  tree.setFavorites(list);
-}
 const tab = (path = S.active) => S.tabs.find((x) => x.path === path);
 const isImgTab = (x) => x?.ed.kind === 'image';
 const isJsonTab = (x) => x?.ed.kind === 'json';
@@ -675,13 +668,6 @@ async function moveToDir(node) {
   const target = tree.node(d.path);
   await moveNode(node, d.path, node.type === 'asset' ? undefined : [...(target ? tree.ordered(target) : []), null]);
 }
-function reorder(node, step) {
-  const parent = tree.parent(node.path);
-  const order = tree.ordered(parent), i = order.indexOf(node.name), j = i + step;
-  if (i < 0 || j < 0 || j >= order.length) return;
-  [order[i], order[j]] = [order[j], order[i]];
-  moveNode(node, parent.path, order);
-}
 function setShowAll(on) {
   showAll = on;
   localStorage.setItem('mdhub:allfiles', on ? '1' : '0');
@@ -722,11 +708,6 @@ function nodeMenu(node, x, y, { fav = false } = {}) {
     if (node.type === 'file') items.push({ label: t('Open'), run: () => openFile(node.path) });
     else items.push({ label: t('Show in structure'), run: () => { tree.reveal(node.path); } });
     items.push('-', favItem);
-    if (tree.touch) {
-      const list = tree.favorites(), i = list.indexOf(node.path);
-      if (i > 0) items.push({ label: t('Move up'), run: () => moveFavorite(node, -1) });
-      if (i >= 0 && i < list.length - 1) items.push({ label: t('Move down'), run: () => moveFavorite(node, 1) });
-    }
     items.push('-', { label: t('Copy path'), run: () => copy(node.path) });
     return showMenu(x, y, items);
   }
@@ -740,13 +721,8 @@ function nodeMenu(node, x, y, { fav = false } = {}) {
     if (clipNode()) items.push({ label: t('Paste'), run: () => pasteClip(node) });
     items.push({ label: t('Duplicate'), run: () => duplicate(node) }, { label: t('Copy to folder…'), run: () => copyToDir(node) });
     if (node.type === 'dir') items.push({ label: t('Insert table of contents into document'), run: () => insertToc(node) });
-    if (tree.touch) { // no finger drag-and-drop — the same via menu items
-      const sibs = tree.parent(node.path)?.children.filter((c) => c.type !== 'asset') || [], i = sibs.indexOf(node);
-      items.push('-', { label: t('Move to folder…'), run: () => moveToDir(node) });
-      if (i > 0) items.push({ label: t('Move up'), run: () => reorder(node, -1) });
-      if (i >= 0 && i < sibs.length - 1) items.push({ label: t('Move down'), run: () => reorder(node, 1) });
-      items.push('-');
-    }
+    // finger: rows are held and dragged (tree.js); a far folder is easier to pick from a list
+    if (tree.touch) items.push('-', { label: t('Move to folder…'), run: () => moveToDir(node) }, '-');
     items.push({ label: t('Copy path'), run: () => copy(node.path) }, '-', { label: t('Move to trash…'), danger: true, run: () => removeNode(node) });
   }
   showMenu(x, y, items);

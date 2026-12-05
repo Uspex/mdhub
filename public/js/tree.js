@@ -15,8 +15,8 @@ const icoOf = (node) => (node.type === 'dir' ? 'dir' : node.type === 'asset' ? (
   : /\.json$/i.test(node.name) ? 'json' : /\.canvas$/i.test(node.name) ? 'canvas' : 'md');
 /** favEl — the «Избранное» (Favorites) block above the tree; cb.favorites(paths) saves its new list. */
 export function createTree(el, cb, favEl = null) {
-  // finger: no drag and drop (HTML5 drag doesn't work on touch) — rows get a «⋯» button with the same menu as right click;
-  // moving and reordering — via menu items (main.js)
+  // finger: HTML5 drag doesn't work on touch — a row is held, then dragged (holdDrag); rows get a «⋯» button with the
+  // same menu as right click
   const touch = matchMedia('(pointer: coarse)').matches;
   let root = null, project = '', selected = null, drag = null, dragFav = false;
   let favs = [], favClosed = localStorage.getItem('mdhub:favs') === 'closed';
@@ -66,7 +66,12 @@ export function createTree(el, cb, favEl = null) {
       render();
     };
     r.ondblclick = () => { if (!isDir) cb.open(node, true); }; // the file and the caret into its text
-    r.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); selected = node.path; render(); cb.menu(node, e.clientX, e.clientY); };
+    r.oncontextmenu = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (hold) return; // the long press of a finger — holdDrag decides: drag or the menu on release
+      selected = node.path; render(); cb.menu(node, e.clientX, e.clientY);
+    };
+    if (touch) holdDrag(r, node, false);
     r.ondragstart = (e) => {
       dragFav = false;
       drag = node; e.dataTransfer.effectAllowed = 'copyMove'; e.dataTransfer.setData('text/plain', node.path); r.classList.add('dragging');
@@ -151,7 +156,8 @@ export function createTree(el, cb, favEl = null) {
       if (isDir) toggleFavDir(node.path); // a folder — expanded right in the block
       else { cb.open(node); render(); }
     };
-    r.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); cb.menu(node, e.clientX, e.clientY, { fav: true }); };
+    r.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); if (!hold) cb.menu(node, e.clientX, e.clientY, { fav: true }); };
+    if (touch) holdDrag(r, node, true);
     r.ondragstart = (e) => {
       drag = node; dragFav = true;
       e.dataTransfer.effectAllowed = 'copyMove'; e.dataTransfer.setData('text/plain', node.path);
@@ -300,6 +306,97 @@ export function createTree(el, cb, favEl = null) {
     clearDrop();
     const row = dir && [...el.children].find((x) => x.dataset?.path === dir);
     if (row) row.classList.add('drop-inside'); else el.classList.add('drop-root');
+  }
+
+  // ---------- finger: hold a row, then drag it (task 55) ----------
+  // A long press (HOLD ms without moving) lifts the row: it follows the finger, the list doesn't scroll, near the top or
+  // the bottom edge it scrolls by itself. The places and rules are those of the mouse (dropZone, assetDir, favDrop) —
+  // between rows, into a folder, to the root, in the favorites block. Released without moving — the row menu.
+  const HOLD = 420, SLOP = 10, EDGE = 48;
+  let hold = null; // { r, node, fav, x, y, px, py, timer, lifted, moved, ghost, dy, target, tick }
+  function holdDrag(r, node, fav) {
+    r.addEventListener('touchstart', (e) => {
+      endHold();
+      if (e.touches.length > 1 || e.target.closest('.more')) return;
+      const p = e.touches[0];
+      hold = { r, node, fav, x: p.clientX, y: p.clientY, px: p.clientX, py: p.clientY, lifted: false, moved: false, target: null };
+      hold.timer = setTimeout(lift, HOLD);
+    }, { passive: true });
+    r.addEventListener('touchmove', (e) => {
+      if (hold?.r !== r) return;
+      const p = e.touches[0], far = Math.hypot(p.clientX - hold.x, p.clientY - hold.y) > SLOP;
+      if (!hold.lifted) { if (far) endHold(); return; } // the finger moved before the hold — it scrolls the list
+      e.preventDefault(); // the list doesn't scroll under the dragged row
+      if (!hold.moved && !far) return;
+      hold.moved = true; hold.px = p.clientX; hold.py = p.clientY;
+      hold.ghost.style.top = `${p.clientY - hold.dy}px`;
+      hold.target = dropAt(p.clientX, p.clientY);
+    }, { passive: false });
+    r.addEventListener('touchend', (e) => {
+      if (hold?.r !== r) return;
+      const { lifted, moved, target } = hold, p = e.changedTouches[0];
+      if (!lifted) { endHold(); return; } // a tap — the usual click
+      e.preventDefault(); e.stopPropagation(); // no click after it and no swipe closing the panel (main.js)
+      if (moved) target?.(); // before endHold: applyDrop and favDrop read drag
+      endHold();
+      if (!moved) { if (!fav) { selected = node.path; render(); } cb.menu(node, p.clientX, p.clientY, fav ? { fav: true } : undefined); }
+    }, { passive: false });
+    r.addEventListener('touchcancel', () => { if (hold?.r === r) endHold(); });
+  }
+  function lift() {
+    if (!hold.r.isConnected) { endHold(); return; } // the tree was redrawn under the finger
+    const { r, node, fav } = hold, b = r.getBoundingClientRect();
+    hold.lifted = true; drag = node; dragFav = fav;
+    navigator.vibrate?.(15);
+    hold.dy = b.height + 14; // the copy rides above the finger: the place under it (the line, the folder) stays visible
+    hold.ghost = Object.assign(r.cloneNode(true), { className: `${r.className} drag-ghost` });
+    r.classList.add('dragging');
+    Object.assign(hold.ghost.style, { left: `${b.left}px`, top: `${hold.y - hold.dy}px`, width: `${b.width}px` });
+    document.body.append(hold.ghost);
+    hold.tick = setInterval(() => { // the edge of the list: it scrolls by itself, the place under the finger is taken anew
+      if (!hold.moved) return;
+      for (const box of [el, favEl]) {
+        const bb = box?.getBoundingClientRect();
+        if (!bb || hold.px < bb.left || hold.px > bb.right || hold.py < bb.top - EDGE || hold.py > bb.bottom + EDGE) continue;
+        const step = hold.py < bb.top + EDGE ? -1 : hold.py > bb.bottom - EDGE ? 1 : 0;
+        if (step && box.scrollHeight > box.clientHeight) { box.scrollTop += step * 8; hold.target = dropAt(hold.px, hold.py); }
+      }
+    }, 16);
+  }
+  function endHold() {
+    if (!hold) return;
+    clearTimeout(hold.timer); clearInterval(hold.tick);
+    hold.ghost?.remove();
+    hold.r.classList.remove('dragging');
+    if (hold.lifted) { drag = null; dragFav = false; clearDrop(); }
+    hold = null;
+  }
+  /** The drop under the finger: highlights it and returns what to do on release (null — nowhere). */
+  function dropAt(x, y) {
+    clearDrop();
+    const at = document.elementFromPoint(x, y), d = drag;
+    if (!at || !d) return null;
+    if (favEl?.contains(at)) { // the favorites block: before / after a row of the block, otherwise to its end
+      if (!canFav()) return null;
+      const fr = at.closest('.row.fav:not(.fav-sub)');
+      if (!fr) { favEl.classList.add('drop-root'); return () => favDrop(null); }
+      const b = fr.getBoundingClientRect(), before = y - b.top < b.height / 2, p = fr.dataset.path;
+      const list = favs.filter((f) => byPath.get(f) && byPath.get(f).type !== 'asset');
+      fr.classList.add(before ? 'drop-before' : 'drop-after');
+      return () => favDrop(before ? p : list[list.indexOf(p) + 1] ?? null);
+    }
+    if (!el.contains(at) || dragFav) return null; // a row of the block over the tree — nothing, as with the mouse
+    const r = at.closest('.row'), node = r && byPath.get(r.dataset.path);
+    if (node) {
+      if (d.type === 'asset') { const dir = assetDir(node, false); if (dir == null) return null; showFileDrop(dir); return () => cb.move(d, dir); }
+      const zone = dropZone({ clientX: x, clientY: y, ctrlKey: false }, r, node);
+      if (!zone) return null;
+      r.classList.add(`drop-${zone}`);
+      return () => applyDrop(node, zone);
+    }
+    if (dirname(d.path) === '') return null; // empty space — to the root, at the end
+    el.classList.add('drop-root');
+    return d.type === 'asset' ? () => cb.move(d, '') : () => cb.move(d, '', [...ordered(root), d.name]);
   }
 
   /** copy — the original stays; the place of the item in the order is null (the server puts the final name there). */
