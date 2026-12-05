@@ -19,8 +19,9 @@ function open(dialog, onClose) {
 /**
  * Form. fields: [{name, label, value, hint, placeholder, type, browse}]; onInput(values, inputs, changedName) — link fields.
  * submit(values) may throw — the error is shown in the dialog and the dialog stays open.
+ * aside: { label, run } — one more button on the left of the bottom row: closes the dialog (null) and runs run().
  */
-export function formDialog({ title, fields, okLabel = t('Done'), onInput, submit, danger, focus }) {
+export function formDialog({ title, fields, okLabel = t('Done'), onInput, submit, danger, focus, aside }) {
   return new Promise((resolve) => {
     const inputs = {}, hints = {};
     const err = h('div', { class: 'err' });
@@ -45,7 +46,8 @@ export function formDialog({ title, fields, okLabel = t('Done'), onInput, submit
     }), err);
     const ok = h('button', { class: `tb ${danger ? 'danger' : 'accent'}`, text: okLabel });
     const form = h('form', { class: 'dialog' }, h('h2', { text: title }), body,
-      h('div', { class: 'btns' }, h('button', { class: 'tb', type: 'button', text: t('Cancel'), onclick: () => close(null) }), ok));
+      h('div', { class: 'btns' }, aside ? h('button', { class: 'tb aside', type: 'button', text: aside.label, onclick: () => { close(null); aside.run(); } }) : null,
+        h('button', { class: 'tb', type: 'button', text: t('Cancel'), onclick: () => close(null) }), ok));
     const close = open(form, resolve);
     form.onsubmit = async (e) => {
       e.preventDefault();

@@ -482,8 +482,11 @@ async function copy(text) { try { await navigator.clipboard.writeText(text); toa
 async function newItem(kind, dir = tree.currentDir()) {
   const what = kind === 'file' ? t('New file') : t('New folder');
   let touched = false;
+  // upload into the same folder (task 53): files from «New file», a whole folder from «New folder» (where the browser can)
+  const upload = kind === 'file' ? { label: t('Upload files…'), run: () => pickUpload(dir, false) }
+    : FOLDER_PICK ? { label: t('Upload a folder…'), run: () => pickUpload(dir, true) } : null;
   const v = await formDialog({
-    title: what, okLabel: t('Create'),
+    title: what, okLabel: t('Create'), aside: upload,
     fields: [{ name: 'title', label: t('Title'), placeholder: kind === 'file' ? t('Core loop') : t('Game design') },
       // a file is a Markdown document, JSON data (task 29) or a canvas (task 34)
       kind === 'file' ? { name: 'format', label: t('Kind'), value: 'md', choices: [{ value: 'md', label: t('Document'), icon: 'md', note: '.md' },
@@ -704,13 +707,12 @@ function openImageUrl(url) {
 function nodeMenu(node, x, y, { fav = false } = {}) {
   const dir = !node ? '' : node.type === 'dir' ? node.path : dirname(node.path);
   const items = [];
-  const allItem = { label: showAll ? t('Show only .md') : t('Show all files'), run: () => setShowAll(!showAll) };
   if (node?.type === 'asset') { // other file: no title and slug; moved and copied — menu, Ctrl+X / C / V, dragging
     if (isImage(node.name)) items.push({ label: t('Open'), run: () => openAsset(node) }, '-');
     items.push({ label: t('Cut'), run: () => toClip('cut', node) }, { label: t('Copy'), run: () => toClip('copy', node) });
     if (clipNode()) items.push({ label: t('Paste'), run: () => pasteClip(node) });
     items.push({ label: t('Duplicate'), run: () => duplicate(node) }, { label: t('Move to folder…'), run: () => moveToDir(node) }, { label: t('Copy to folder…'), run: () => copyToDir(node) }, '-');
-    items.push({ label: t('Copy path'), run: () => copy(node.path) }, allItem, '-', { label: t('Move to trash…'), danger: true, run: () => removeNode(node) });
+    items.push({ label: t('Copy path'), run: () => copy(node.path) }, '-', { label: t('Move to trash…'), danger: true, run: () => removeNode(node) });
     return showMenu(x, y, items);
   }
   const favItem = node && (tree.isFavorite(node.path)
@@ -731,8 +733,6 @@ function nodeMenu(node, x, y, { fav = false } = {}) {
   if (node?.type === 'file') items.push({ label: t('Open'), run: () => openFile(node.path) });
   if (node) items.push(favItem, '-');
   items.push({ label: t('New file…'), run: () => newItem('file', dir) }, { label: t('New folder…'), run: () => newItem('dir', dir) });
-  items.push({ label: t('Upload files…'), run: () => pickUpload(dir, false) });
-  if (FOLDER_PICK) items.push({ label: t('Upload a folder…'), run: () => pickUpload(dir, true) });
   if (!node && clipNode()) items.push('-', { label: t('Paste'), run: () => pasteClip(null) });
   if (node) {
     items.push('-', { label: t('Title…'), run: () => renameTitle(node) }, { label: t('Name on disk (slug)…'), run: () => changeSlug(node) });
@@ -749,7 +749,6 @@ function nodeMenu(node, x, y, { fav = false } = {}) {
     }
     items.push({ label: t('Copy path'), run: () => copy(node.path) }, '-', { label: t('Move to trash…'), danger: true, run: () => removeNode(node) });
   }
-  items.push('-', allItem, { label: t('Trash…'), run: showTrash });
   showMenu(x, y, items);
 }
 

@@ -716,6 +716,7 @@ s.tglyph { text-decoration-thickness: 1.5px; }
 .set-row .hint.err { color: var(--red); }
 .dialog .btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 0 16px 16px; }
 .dialog .btns .tb { min-width: 84px; padding: 6px 14px; border-color: var(--line2); }
+.dialog .btns .tb.aside { margin-right: auto; }
 .dialog .btns .tb:hover { background: var(--hover); border-color: var(--line3); }
 .dialog .btns .tb:focus-visible { outline: 2px solid var(--text-dim); outline-offset: 2px; }
 .dialog .btns .tb.accent { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
