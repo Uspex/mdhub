@@ -19,6 +19,8 @@ function listItem(text) {
   return m ? { ind: m[1].length, content: m[1].length + m[2].length + Math.max(1, m[3].length) } : null;
 }
 const leadSpaces = (text) => /^ */.exec(text)[0].length;
+/** An indented line that is not a list item — the text of an item (its continuation); it does not end the list. */
+const continuation = (text, lead) => lead > 0 && !LIST_LINE.test(text);
 /**
  * How to shift list items on lines first…last (0-based; line(i) — text of line i, count — number of lines): more — nest
  * into the item above, the indent goes exactly under the sibling's text (2 for «- », 3 for «1. »), as markdown requires;
@@ -34,7 +36,7 @@ export function listShift(line, count, first, last, more) {
     const text = line(n);
     if (!text.trim()) continue;
     const it = listItem(text);
-    if (!it) { if (leadSpaces(text) <= item.ind) break; continue; } // continuation of an item's text — keep going up
+    if (!it) { if (!continuation(text, leadSpaces(text))) break; continue; } // continuation of an item's text — keep going up
     if (more ? it.ind === item.ind : it.ind < item.ind) { target = more ? it.content : it.ind; break; }
     if (it.ind < item.ind) break; // only the parent above: the first sub-item has nowhere to nest
   }
@@ -70,7 +72,7 @@ export function listShiftEdits(line, count, first, last, more) {
       const t = after(i);
       if (!t.trim()) continue;
       const lead = leadSpaces(t);
-      if (lead > ind) continue; // sub-items and continuations
+      if (lead > ind || continuation(t, lead)) continue; // sub-items and continuations
       const m = lead === ind && OL.exec(t);
       if (!m || m[3] !== m0[3]) break;
       nums.set(i, n++);
@@ -84,7 +86,7 @@ export function listShiftEdits(line, count, first, last, more) {
       const t = after(j);
       if (!t.trim()) continue;
       const lead = leadSpaces(t);
-      if (lead > ind) continue;
+      if (lead > ind || continuation(t, lead)) continue;
       const m = lead === ind && OL.exec(t);
       if (!m || m[3] !== m0[3]) break;
       top = j;
@@ -103,7 +105,7 @@ export function listShiftEdits(line, count, first, last, more) {
       const t = after(j);
       if (!t.trim()) continue;
       const lead = leadSpaces(t);
-      if (lead > ind) continue;
+      if (lead > ind || continuation(t, lead)) continue;
       const m = lead === ind && OL.exec(t);
       if (m && m[3] === moved[3]) prev = Number(m[2]);
       break;
@@ -112,7 +114,7 @@ export function listShiftEdits(line, count, first, last, more) {
       const t = after(i);
       if (!t.trim()) continue;
       const lead = leadSpaces(t);
-      if (lead > ind) continue;
+      if (lead > ind || continuation(t, lead)) continue;
       const m = lead === ind && OL.exec(t);
       if (m && m[3] === moved[3]) renumber(i, prev != null ? prev + 1 : Number(moved[2]));
       break;

@@ -604,6 +604,12 @@ test('ordered list shift: numbers of the new nested list, the rest of the old on
   assert.equal(run('- a\n- b\n1. c', 1, true), '- a\n  - b\n1. c', 'a bulleted list — no numbers');
   assert.equal(run('1. a\n2. b\n- c', 1, true), '1. a\n   1. b\n- c', 'another list after it is not touched');
   assert.equal(run('9. a\n10. b\n11. c', 1, true), '9. a\n   1. b\n10. c', 'two-digit numbers: under the text of «9. a», the next item 10');
+  // the text of an item on its own line (continuation) does not end the list
+  assert.equal(run('- a\n  - b\n    more of b\n    - c', 3, false), '- a\n  - b\n    more of b\n  - c', 'level 3 out — level 2, not the top');
+  assert.equal(run('1. a\n   1. b\n      more of b\n      1. c', 3, false), '1. a\n   1. b\n      more of b\n   2. c', 'numbered: level 2, its next number');
+  assert.equal(run('- a\n  - b\n    more of b\n  - c', 3, true), '- a\n  - b\n    more of b\n    - c', 'Tab after a continuation nests under the item above');
+  assert.equal(run('1. a\n   1. b\n   2. c\n      more of c\n   3. d', 4, false), '1. a\n   1. b\n   2. c\n      more of c\n2. d', 'out of a nested list after a continuation — the outer number');
+  assert.equal(run('- a\ntext\n- b', 2, true), null, 'a paragraph without indent still ends the list');
 });
 
 test('JSON: parsing with positions, errors with a place, edits change only their own text, formatting', async () => {
