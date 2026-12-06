@@ -5,7 +5,7 @@
 // Undo on the board — its own stack of texts, no depth limit; text edits made by hand start it anew.
 // Drawings and shapes are nodes of MDhub's own types "drawing" and "shape" (the format has none): other programs skip them.
 // Outwardly — the same shape as the editor (el, value, reset, focus, shown…), so main.js keeps it in the tab list.
-import { h, showMenu, closeMenu } from './dom.js';
+import { h, showMenu, closeMenu, brokenImage } from './dom.js';
 import { icon } from './toolbar.js';
 import { t, tn } from './i18n.js';
 import { prefs } from './settings.js';
@@ -352,7 +352,7 @@ export function createCanvasTab(text, createText, hooks) {
     const head = h('div', { class: 'cv-fhead' }, h('span', { class: `ico ${fileIcon(path)}` }), h('span', { class: 'cv-ftitle', text: `${info.title}${n.subpath ?? ''}`, 'data-tip': path }));
     if (isImg(path)) {
       const img = h('img', { class: 'cv-fimg', src: hooks.fileUrl?.(path), alt: info.title, draggable: 'false' });
-      img.onerror = () => img.replaceWith(h('div', { class: 'cv-body cv-missing', text: t('No file: {path}', { path }) }));
+      img.onerror = () => brokenImage(img, h('div', { class: 'cv-body cv-missing', text: t('No file: {path}', { path }) }));
       return [head, h('div', { class: 'cv-fimgbox' }, img)];
     }
     if (!info.exists) return [head, h('div', { class: 'cv-body cv-missing', text: t('No file: {path}', { path }) })];

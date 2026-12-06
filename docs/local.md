@@ -35,8 +35,10 @@ node scripts/ctl.mjs logs       # last lines of logs/mdhub.log
 A project is any folder with `.md` files: project list → **Открыть…** (Open…) → path and title. MDhub stores titles and order in
 `.kb.json` files inside the folder; the Markdown files are left as they are. Deleted files go to `.mdhub_trash` inside the
 project: the trash button above the tree (or «Trash…» in the tree menu) restores them or deletes them forever,
-«Empty trash» removes everything. A deleted document (`.md`, `.canvas`) takes along the images from the `img` folder next
-to it that no other document uses; they are restored and deleted forever together with it.
+«Empty trash» removes everything. A deleted document (`.md`, `.canvas`) takes along its images lying in an `img` folder
+that no other document uses; they are restored and deleted forever together with it. An image removed from a document
+(its link or canvas card) goes to the trash on save if it lies in an `img` folder and no document uses it any more; undo
+brings it back. Images in other folders are never removed.
 
 **Copying** — «Duplicate» (a copy right under the original, «(copy)» in the title) or «Copy to folder…» in the menu of a
 file or folder, or drag a tree row with **Ctrl** held. «Cut», «Copy» and «Paste» are in the menu too, and **Ctrl+X / Ctrl+C / Ctrl+V**

@@ -8,7 +8,7 @@ import { markdown, markdownLanguage, insertNewlineContinueMarkup } from '@codemi
 import { syntaxHighlighting, HighlightStyle, syntaxTree, ensureSyntaxTree } from '@codemirror/language';
 import { search, searchKeymap } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
-import { h, toast, showMenu } from './dom.js';
+import { h, toast, showMenu, brokenImage } from './dom.js';
 import { t, tn } from './i18n.js';
 import { commands, clipboardImages, linkInfo, markOf, covers, listKinds, listShift, listShiftEdits } from './mdcommands.js';
 import { parseTable, cellAt } from './mdtable.js';
@@ -157,7 +157,7 @@ class ImageWidget extends WidgetType {
     const note = (text) => h('span', { class: 'cm-md-imgnote', text: `${text}${alt ? `: ${alt}` : ''}` });
     const img = this.url ? h('img', { class: 'cm-md-img', src: this.url, alt, 'data-tip': alt || null }) : note(t('Images from the internet are not loaded'));
     img.onload = () => view.requestMeasure();
-    img.onerror = () => { img.replaceWith(note(t('No image file'))); view.requestMeasure(); };
+    img.onerror = () => { brokenImage(img, note(t('No image file'))); view.requestMeasure(); };
     /** Replace part of the image markup: node — the name of its node (address), else the caption between «![» and «]». */
     const put = (text, node) => {
       const { from, to } = range();

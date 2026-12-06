@@ -13,6 +13,20 @@ export function h(tag, attrs, ...kids) {
   return el;
 }
 export const $ = (sel) => document.querySelector(sel);
+/**
+ * An image that did not load gives its place to placeholder and waits: a save that brought images back from the trash
+ * (event mdhub:images, main.js) loads it again; its own error handlers stay and fire again if the file is still missing.
+ */
+export function brokenImage(img, placeholder) {
+  img.replaceWith(placeholder);
+  const retry = () => {
+    removeEventListener('mdhub:images', retry);
+    if (!placeholder.isConnected) return;
+    img.src = `${img.src.replace(/[?#].*$/, '')}?r=${Date.now()}`;
+    placeholder.replaceWith(img);
+  };
+  addEventListener('mdhub:images', retry);
+}
 
 export function toast(text, isError = false) {
   const el = h('div', { class: `toast${isError ? ' err' : ''}`, text });

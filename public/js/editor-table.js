@@ -2,7 +2,7 @@
 // The file keeps a plain markdown table; editing a cell changes only one of its lines.
 import { WidgetType } from '@codemirror/view';
 import { undo, redo } from '@codemirror/commands';
-import { h } from './dom.js';
+import { h, brokenImage } from './dom.js';
 import { t } from './i18n.js';
 import { commands, clipboardImages, linkInfo, marksAt, unwrapActive } from './mdcommands.js';
 import { spellAttr } from './settings.js';
@@ -20,7 +20,7 @@ function renderInline(text, hooks, view) {
     if (p.tag === 'img') {
       const url = hooks.imageUrl?.(p.url), name = p.alt || p.url;
       const box = h('span', { class: 'cm-md-cellimg', contenteditable: 'false' }, url
-        ? h('img', { class: 'cm-md-img', src: url, alt: p.alt, 'data-tip': p.alt || null, onload: () => view.requestMeasure(), onerror: (e) => e.target.replaceWith(t('No image file: {name}', { name })) })
+        ? h('img', { class: 'cm-md-img', src: url, alt: p.alt, 'data-tip': p.alt || null, onload: () => view.requestMeasure(), onerror: (e) => brokenImage(e.target, h('span', { text: t('No image file: {name}', { name }) })) })
         : t('Image from the internet: {name}', { name }));
       Object.assign(box.dataset, { src: p.src, url: p.url, alt: p.alt });
       return box;

@@ -378,6 +378,9 @@ function save(x) {
   x.saving = api.save(S.project, x.path, content, x.hash).then((r) => {
     x.hash = r.hash; x.saved = content; x.saveError = '';
     if (leftMode === 'find') finder.refresh();
+    // images whose links left the document went to the trash, links that came back brought them back (store.writeDoc)
+    if (r.dropped?.length || r.restored?.length) refreshTree().catch(() => {});
+    if (r.restored?.length) dispatchEvent(new Event('mdhub:images'));
   }).catch((e) => {
     if (e.status === 409) { if (e.data?.gone) x.gone = true; else x.conflict = true; x.saveError = t('Not saved: the file was changed on disk'); }
     else { x.saveError = t('Not saved: {error}', { error: e.message }); x.timer = setTimeout(() => save(x), 5000); }

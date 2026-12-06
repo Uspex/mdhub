@@ -366,6 +366,49 @@ test('deleting a document takes its own images along: trash item, restore, delet
   assert.deepEqual(store.remove(root, 'j/x.json').images, []);
   assert.ok(has('j/img/y.png'));
   fs.rmSync(root, { recursive: true, force: true });
+test('an image removed from a document goes to the trash when it lies in img and is used nowhere; a link back restores it', () => {
+  const root = sandbox();
+  const w = (p, c) => { fs.mkdirSync(path.dirname(path.join(root, ...p.split('/'))), { recursive: true }); fs.writeFileSync(path.join(root, ...p.split('/')), c); };
+  const has = (p) => fs.existsSync(path.join(root, ...p.split('/')));
+  const save = (p, text) => store.writeDoc(root, p, text, store.readDoc(root, p).hash);
+  // a.png — only here; s.png — also in other.md; k.png — [[k.png]] in other.md; t.png — twice in this doc;
+  // ext/e.png — not in an img folder; up — img of the parent folder (a moved document)
+  w('notes/doc.md', '![a](img/a.png)\n![s](img/s.png)\n![k](img/k.png)\n![t](img/t.png) ![t2](img/t.png)\n![e](../ext/e.png)\n![u](../img/u.png)\n');
+  for (const n of ['a', 's', 'k', 't']) w(`notes/img/${n}.png`, n);
+  w('ext/e.png', 'e');
+  w('img/u.png', 'u');
+  w('other.md', '![s](notes/img/s.png) [[k.png]]\n');
+  let r = save('notes/doc.md', '![t](img/t.png)\n');
+  assert.deepEqual(r.dropped.sort(), ['img/u.png', 'notes/img/a.png']);
+  assert.ok(!has('notes/img/a.png') && !has('img/u.png'), 'unused images in img folders left');
+  for (const p of ['notes/img/s.png', 'notes/img/k.png', 'notes/img/t.png', 'ext/e.png']) assert.ok(has(p), `${p} stays`);
+  assert.ok(!has('img'), 'emptied img folder removed');
+  const l = store.trashList(root);
+  assert.deepEqual(l.items.map((x) => x.path).sort(), ['img/u.png', 'notes/img/a.png']);
+  // undo: the link comes back — the image comes back from the trash
+  r = save('notes/doc.md', '![t](img/t.png)\n![a](img/a.png)\n');
+  assert.deepEqual(r.restored, ['notes/img/a.png']);
+  assert.equal(fs.readFileSync(path.join(root, 'notes', 'img', 'a.png'), 'utf8'), 'a');
+  assert.deepEqual(store.trashList(root).items.map((x) => x.path), ['img/u.png']);
+  // pasted into another document of the same folder — restored too
+  w('notes/second.md', 'x\n');
+  r = store.writeDoc(root, 'notes/second.md', '![u](../img/u.png)\n', store.readDoc(root, 'notes/second.md').hash);
+  assert.deepEqual(r.restored, ['img/u.png']);
+  assert.ok(has('img/u.png') && !has(store.TRASH));
+  // the second link to t.png removed — the first one keeps it
+  save('notes/doc.md', '![a](img/a.png)\n![t](img/t.png) ![t2](img/t.png)\n');
+  assert.deepEqual(save('notes/doc.md', '![a](img/a.png)\n![t](img/t.png)\n').dropped, []);
+  // a canvas: an image card removed
+  w('cv/b.canvas', '{"nodes":[{"id":"1","type":"file","file":"cv/img/q.png","x":0,"y":0,"width":10,"height":10}],"edges":[]}\n');
+  w('cv/img/q.png', 'q');
+  assert.deepEqual(save('cv/b.canvas', '{"nodes":[],"edges":[]}\n').dropped, ['cv/img/q.png']);
+  // a json is not watched
+  w('j/x.json', '{"a":"img/y.png"}');
+  w('j/img/y.png', 'y');
+  assert.equal(save('j/x.json', '{}').dropped, undefined);
+  assert.ok(has('j/img/y.png'));
+  fs.rmSync(root, { recursive: true, force: true });
+});
 });
 
 test('Link dialog: link under the cursor, markup, address without https', async () => {

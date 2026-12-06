@@ -175,7 +175,8 @@ export function writeDoc(root, rel, content, baseHash) {
   const buf = Buffer.from(text, 'utf8');
   if (buf.equals(cur)) return { hash: baseHash, changed: false };
   writeAtomic(abs, buf);
-  return { hash: hashOf(buf), changed: true };
+  const images = imagesAfterSave(root, rel, curText.replace(/^﻿/, '').replace(/\r\n?/g, '\n'), content.replace(/\r\n?/g, '\n'));
+  return { hash: hashOf(buf), changed: true, ...images };
 }
 
 // ---------- document images ----------
@@ -507,30 +508,83 @@ function docRefs(docRel, text) {
   }
   return out;
 }
+/** An image file lying in a folder named img (any level of the project) — such images MDhub may clean up. */
+function imgFile(root, p) {
+  if (!IMG_FILE.test(p) || basename(dirname(p)).toLowerCase() !== 'img') return false;
+  try { return fs.statSync(resolveIn(root, p)).isFile(); } catch { return false; }
+}
 /**
- * Images that go to the trash together with the document (md or canvas): they lie in the img folder next to it, the
- * document points to them, and no other document of the project does — md and canvas by path, [[name]] links by the
- * file name, json — by the file name anywhere in its text.
+ * Of the images cands, those no document of the project points to — md and canvas by path, [[name]] links by the file
+ * name, json — by the file name anywhere in its text. skip — a document left out; own — its text to check instead of the
+ * one on disk (undefined — skip it entirely).
+ */
+function unusedImages(root, cands, skip, own) {
+  const left = new Set(cands);
+  const check = (d, t) => {
+    if (/\.json$/i.test(d)) { for (const p of left) if (t.includes(basename(p))) left.delete(p); return; }
+    for (const p of docRefs(d, t)) left.delete(p);
+    if (/\.md$/i.test(d)) for (const m of t.matchAll(/\[\[([^\]|#\n]+)/g)) { const n = basename(m[1].trim()).toLowerCase(); for (const p of left) if (basename(p).toLowerCase() === n) left.delete(p); }
+  };
+  if (own != null) check(skip, own);
+  for (const d of allDocs(root, '', [], isDoc)) {
+    if (!left.size) break;
+    if (d === skip) continue;
+    let t;
+    try { t = fs.readFileSync(path.join(root, ...d.split('/')), 'utf8'); } catch { continue; }
+    check(d, t);
+  }
+  return cands.filter((p) => left.has(p));
+}
+/** Remove the folder of abs when it is empty (an emptied img folder). */
+function dropEmptyDir(abs) {
+  try { const d = path.dirname(abs); if (!fs.readdirSync(d).length) fs.rmdirSync(d); } catch { /* not empty */ }
+}
+/**
+ * Images that go to the trash together with the document (md or canvas): they lie in a folder named img, the document
+ * points to them, and no other document of the project does (unusedImages).
  */
 export function ownImages(root, rel) {
   if (!/\.(md|canvas)$/i.test(rel)) return [];
   let text;
   try { text = fs.readFileSync(resolveIn(root, rel), 'utf8'); } catch { return []; }
-  const imgDir = dirname(rel) ? `${dirname(rel)}/img` : 'img';
-  const mine = [...docRefs(rel, text)].filter((p) => dirname(p) === imgDir && IMG_FILE.test(p) && (() => {
-    try { return fs.statSync(resolveIn(root, p)).isFile(); } catch { return false; }
-  })());
-  if (!mine.length) return [];
-  const left = new Set(mine);
-  for (const d of allDocs(root, '', [], isDoc)) {
-    if (d === rel || !left.size) continue;
-    let t;
-    try { t = fs.readFileSync(path.join(root, ...d.split('/')), 'utf8'); } catch { continue; }
-    if (/\.json$/i.test(d)) { for (const p of left) if (t.includes(basename(p))) left.delete(p); continue; }
-    for (const p of docRefs(d, t)) left.delete(p);
-    if (/\.md$/i.test(d)) for (const m of t.matchAll(/\[\[([^\]|#\n]+)/g)) { const n = basename(m[1].trim()).toLowerCase(); for (const p of left) if (basename(p).toLowerCase() === n) left.delete(p); }
+  const mine = [...docRefs(rel, text)].filter((p) => imgFile(root, p));
+  return mine.length ? unusedImages(root, mine, rel) : [];
+}
+/**
+ * After a document (md or canvas) was saved: images whose links left it (oldText → newText) and that lie in a folder
+ * named img and are used nowhere else (the new text included) go to the trash, noted with from — the document; links
+ * that came back (undo, paste) to such an image missing on disk bring it back from the trash.
+ */
+function imagesAfterSave(root, rel, oldText, newText) {
+  if (!/\.(md|canvas)$/i.test(rel)) return {};
+  const before = docRefs(rel, oldText), after = docRefs(rel, newText);
+  const restored = [];
+  for (const p of after) if (!before.has(p) && IMG_FILE.test(p) && !fs.existsSync(resolveIn(root, p)) && restoreDropped(root, p)) restored.push(p);
+  const gone = [...before].filter((p) => !after.has(p) && imgFile(root, p));
+  const dropped = gone.length ? unusedImages(root, gone, rel, newText) : [];
+  for (const p of dropped) {
+    const abs = resolveIn(root, p);
+    fs.renameSync(abs, trashDest(root, p, '', { path: p, type: 'file', from: rel }));
+    dropEmptyDir(abs);
   }
-  return mine.filter((p) => left.has(p));
+  return { dropped, restored };
+}
+/** The newest image dropped from a document (noted with from) at path p — back to its place; false — none in the trash. */
+function restoreDropped(root, p) {
+  let bins = [];
+  try { bins = fs.readdirSync(path.join(root, TRASH), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort().reverse(); } catch { return false; }
+  for (const bin of bins) {
+    const binAbs = path.join(root, TRASH, bin);
+    if (!readNote(binAbs).some((x) => x.path === p && x.from)) continue;
+    const abs = resolveIn(binAbs, p);
+    if (!fs.existsSync(abs)) continue;
+    const to = resolveIn(root, p);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.renameSync(abs, to);
+    forget({ binAbs, rel: p, abs });
+    return true;
+  }
+  return false;
 }
 /** Remove empty folders from abs's folder up to (not including) stop. */
 function pruneUp(abs, stop) {
@@ -557,7 +611,7 @@ export function remove(root, rel) {
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.renameSync(resolveIn(root, p), to);
   }
-  if (images.length) try { const d = path.dirname(resolveIn(root, images[0])); if (!fs.readdirSync(d).length) fs.rmdirSync(d); } catch { /* not empty */ } // an emptied img folder goes too
+  for (const p of images) dropEmptyDir(resolveIn(root, p)); // an emptied img folder goes too
   delete man.titles[name];
   man.order = man.order.filter((n) => n !== name);
   writeManifest(parentAbs, man);
@@ -593,6 +647,7 @@ export function trashDest(root, rel, tag, item) {
   const clean = { path: rel, type: item?.type === 'dir' ? 'dir' : 'file' };
   if (item?.title) clean.title = item.title;
   if (along.length) clean.with = along;
+  if (typeof item?.from === 'string' && item.from) clean.from = item.from;
   writeNote(binAbs, [...readNote(binAbs).filter((x) => x.path !== rel), clean]);
   return dest;
 }
