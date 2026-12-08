@@ -42,6 +42,13 @@ const real = {
   setServerLang: (lang) => call('POST', '/api/lang', { lang }),
   // MDhub window for Windows (local): folder picker via the system dialog, files passed to the window from Explorer
   pickFolder: () => call('POST', '/api/pick-folder'),
+  // files without a project (task 60, the «Файлы» list): open by the full path, the list, the picker, dropped files
+  openFile: (path) => call('POST', '/api/open-file', { path }),
+  pickFile: () => call('POST', '/api/pick-file'),
+  locate: (files) => call('POST', '/api/locate', { files }),
+  looseAdd: (path) => call('POST', '/api/loose/add', { path }),
+  looseRemove: (path) => call('POST', '/api/loose/remove', { path }),
+  looseProject: (path) => call('POST', '/api/loose/project', { path }),
   inbox: () => call('GET', '/api/inbox'),
   windowState: (maximized) => fetch('/api/window-state', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-MDHub': '1' }, body: JSON.stringify({ maximized }) }),
   windowSpell: () => call('GET', '/api/window-spell'),

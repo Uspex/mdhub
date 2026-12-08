@@ -55,6 +55,14 @@ block. A file opens with a click, a folder is expanded in the tree; drag rows to
 collapse it. The list is kept in the project's root `.kb.json` (`favorites`) and syncs with the project; moves and slug
 changes update it.
 
+## Files without a project
+
+A single file can be opened without connecting its folder: project list → **Открыть файл…** (Open file…), a file from Explorer (with `MDhub.exe`, see [windows.md](windows.md)) or a file dropped into the window. `.md`, `.json`, `.canvas` and images are supported. A file inside a connected folder opens in its project; any other file goes to **Файлы** (Files) — a section of the project list with these files by their full path, newest first (the list is `data\files.json`).
+
+In **Files** the files are edited and saved as in a project; images pasted into a document go into `img` next to it, links and canvas cards point to files next to it, a linked file joins the list. There is no trash, sync, titles or new files here: an image removed from a document stays on disk. The file menu: «Copy path», «Connect the folder as a project» (the file opens in its project and leaves the list), «Remove from the list» (the file stays on disk).
+
+The browser does not give the path of a dropped file, so MDhub for Windows looks it up by name, size and time in open Explorer windows, on the desktop, in Downloads and Documents; a file not found there — use «Open file…».
+
 ## Settings
 
 Everything is configured in `mdhub/.env` (the folder above `app`); a commented template is

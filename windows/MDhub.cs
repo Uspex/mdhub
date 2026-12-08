@@ -1,12 +1,16 @@
 // MDhub for Windows — launching without a console window. Built by app\windows\build.mjs with the .NET Framework
 // compiler that ships with Windows (C# 5, no third-party libraries). All launch logic lives in app\scripts\ctl.mjs (Node);
 // here is only what Node can't do without a console window: hidden launch, finding the MDhub window and bringing it to
-// the front, the system folder picker.
+// the front, the system folder and file pickers, the open Explorer windows.
 //
 //   MDhub.exe                 — the server (if not running) and the MDhub window; an already open window comes to the front
-//   MDhub.exe <file.md|folder> — the same, and open the file: the folder is added as a project if it isn't one yet
+//   MDhub.exe <file|folder>   — the same, and open it: a file of a connected folder — in its project, any other file — in
+//                               «Файлы» (Files); a folder is added as a project if it isn't one yet
 //   MDhub.exe --server        — the server only (autostart at Windows sign-in)
 //   MDhub.exe --pick-folder [start folder] — folder picker; the path goes to stdout (UTF-8), cancel — exit code 1
+//   MDhub.exe --pick-file [start folder]   — file picker (several at once); paths line by line, cancel — exit code 1
+//   MDhub.exe --explorer      — open Explorer windows: S<tab>selected item, F<tab>folder; K<tab>desktop, Downloads,
+//                               Documents (a file dropped into MDhub is looked up there: the browser doesn't give its path)
 //   MDhub.exe --assoc-changed — tell Explorer that file associations changed (after install)
 //   MDhub.exe --spell ru,en-US — spell check with Windows dictionaries: words on stdin, misspelled ones on stdout (Spell.cs)
 using System;
@@ -63,6 +67,8 @@ static class Program {
     try {
       string first = args.Length > 0 ? args[0] : null;
       if (first == "--pick-folder") return PickFolder(args.Length > 1 ? args[1] : null);
+      if (first == "--pick-file") return PickFiles(args.Length > 1 ? args[1] : null);
+      if (first == "--explorer") return Explorer();
       if (first == "--assoc-changed") { SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero); return 0; }
       if (first == "--spell") return Spell.Run(args.Length > 1 ? args[1] : "ru"); // Spell.cs
       string home = FindHome();
@@ -208,21 +214,31 @@ static class Program {
   [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
   static extern void SHCreateItemFromParsingName(string path, IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IShellItem item);
 
-  static int PickFolder(string start) {
-    // the picker is opened by the server, not the user, so it won't come to the front by itself. An invisible owner window
-    // over the window where "Open…" was clicked (it is active now) is brought forward, so the picker appears centered over MDhub
+  /**
+   * The picker is opened by the server, not the user, so it won't come to the front by itself. An invisible owner window
+   * over the window where "Open…" was clicked (it is active now) is brought forward, so the picker appears centered over MDhub.
+   */
+  static Form PickerOwner() {
     IntPtr fg = GetForegroundWindow();
     RECT r;
     var owner = new Form { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Opacity = 0, Size = new System.Drawing.Size(1, 1) };
     if (fg != IntPtr.Zero && GetWindowRect(fg, out r)) owner.Location = new System.Drawing.Point((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 3);
     owner.Show();
     ForceForeground(owner.Handle);
+    return owner;
+  }
+  static IShellItem ItemOf(string path) {
+    IShellItem item; SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IShellItem).GUID, out item); return item;
+  }
+
+  static int PickFolder(string start) {
+    var owner = PickerOwner();
     var dlg = (IFileDialog)new FileOpenDialog();
     dlg.SetOptions(0x20 | 0x40 | 0x800); // FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST
     dlg.SetTitle(L("MDhub — documents folder", "MDhub — папка с документами"));
     dlg.SetOkButtonLabel(L("Connect", "Подключить"));
     if (!string.IsNullOrEmpty(start) && Directory.Exists(start)) {
-      try { IShellItem item; SHCreateItemFromParsingName(start, IntPtr.Zero, typeof(IShellItem).GUID, out item); dlg.SetFolder(item); } catch (Exception) { }
+      try { dlg.SetFolder(ItemOf(start)); } catch (Exception) { }
     }
     int hr = dlg.Show(owner.Handle);
     owner.Close();
@@ -231,6 +247,109 @@ static class Program {
     string path; res.GetDisplayName(0x80058000, out path); // SIGDN_FILESYSPATH
     var outp = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
     outp.Write(path);
+    outp.Flush();
+    return 0;
+  }
+
+  // ---------- file picker: IFileOpenDialog with several files at once ----------
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct FilterSpec { [MarshalAs(UnmanagedType.LPWStr)] public string Name; [MarshalAs(UnmanagedType.LPWStr)] public string Spec; }
+  [ComImport, Guid("d57c7288-d4ad-4768-be02-9d969532d960"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IFileOpenDialog {
+    [PreserveSig] int Show(IntPtr parent);
+    void SetFileTypes(uint n, [MarshalAs(UnmanagedType.LPArray)] FilterSpec[] specs);
+    void SetFileTypeIndex(uint i);
+    void GetFileTypeIndex(out uint i);
+    void Advise(IntPtr events, out uint cookie);
+    void Unadvise(uint cookie);
+    void SetOptions(uint fos);
+    void GetOptions(out uint fos);
+    void SetDefaultFolder(IShellItem item);
+    void SetFolder(IShellItem item);
+    void GetFolder(out IShellItem item);
+    void GetCurrentSelection(out IShellItem item);
+    void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
+    void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+    void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
+    void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string text);
+    void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string text);
+    void GetResult(out IShellItem item);
+    void AddPlace(IShellItem item, int where);
+    void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string ext);
+    void Close(int hr);
+    void SetClientGuid(ref Guid guid);
+    void ClearClientData();
+    void SetFilter(IntPtr filter);
+    void GetResults(out IShellItemArray items);
+    void GetSelectedItems(out IShellItemArray items);
+  }
+  [ComImport, Guid("b63ea76d-1f85-456f-a19c-48159efa858b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IShellItemArray {
+    void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+    void GetPropertyStore(int flags, ref Guid riid, out IntPtr ppv);
+    void GetPropertyDescriptionList(IntPtr keyType, ref Guid riid, out IntPtr ppv);
+    void GetAttributes(int attribFlags, uint mask, out uint attrs);
+    void GetCount(out uint count);
+    void GetItemAt(uint index, out IShellItem item);
+    void EnumItems(out IntPtr items);
+  }
+
+  static int PickFiles(string start) {
+    var owner = PickerOwner();
+    var dlg = (IFileOpenDialog)new FileOpenDialog();
+    dlg.SetOptions(0x40 | 0x200 | 0x800 | 0x1000); // FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST
+    dlg.SetTitle(L("MDhub — open file", "MDhub — открыть файл"));
+    const string docs = "*.md;*.json;*.canvas", images = "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.svg";
+    var types = new[] {
+      new FilterSpec { Name = L("MDhub files", "Файлы MDhub"), Spec = docs + ";" + images },
+      new FilterSpec { Name = L("Documents", "Документы"), Spec = docs },
+      new FilterSpec { Name = L("Images", "Картинки"), Spec = images },
+    };
+    dlg.SetFileTypes((uint)types.Length, types);
+    if (!string.IsNullOrEmpty(start) && Directory.Exists(start)) {
+      try { dlg.SetFolder(ItemOf(start)); } catch (Exception) { }
+    }
+    int hr = dlg.Show(owner.Handle);
+    owner.Close();
+    if (hr != 0) return 1; // cancelled
+    IShellItemArray res; dlg.GetResults(out res);
+    uint n; res.GetCount(out n);
+    var outp = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+    for (uint i = 0; i < n; i++) {
+      IShellItem item; res.GetItemAt(i, out item);
+      string path; item.GetDisplayName(0x80058000, out path); // SIGDN_FILESYSPATH
+      outp.Write(path + "\n");
+    }
+    outp.Flush();
+    return 0;
+  }
+
+  // ---------- open Explorer windows (Shell.Application): where a file dropped into MDhub came from ----------
+  [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
+  static string KnownFolder(string guid) {
+    IntPtr p;
+    if (SHGetKnownFolderPath(new Guid(guid), 0, IntPtr.Zero, out p) != 0) return null;
+    try { return Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
+  }
+  static int Explorer() {
+    var outp = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+    try {
+      dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+      foreach (dynamic w in shell.Windows()) {
+        try {
+          dynamic doc = w.Document;
+          foreach (dynamic it in doc.SelectedItems()) outp.Write("S\t" + (string)it.Path + "\n");
+          outp.Write("F\t" + (string)doc.Folder.Self.Path + "\n");
+        } catch (Exception) { } // not a folder window
+      }
+    } catch (Exception) { }
+    var known = new[] {
+      Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+      Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
+      KnownFolder("374DE290-123F-4565-9164-39C4925E467B"), // Downloads
+      Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+    };
+    foreach (string k in known) if (!string.IsNullOrEmpty(k)) outp.Write("K\t" + k + "\n");
     outp.Flush();
     return 0;
   }

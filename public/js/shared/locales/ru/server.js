@@ -69,7 +69,12 @@ export default {
 
   // desktop.mjs — MDhub window for Windows: files from Explorer, folder picker, spell check
   'No such file: {path}': 'Нет такого файла: {path}',
-  'MDhub opens .md files and folders, and this is {name}.': 'MDhub открывает файлы .md и папки, а это {name}.',
+  'MDhub opens .md, .json, .canvas files and images, and this is {name}.': 'MDhub открывает файлы .md, .json, .canvas и картинки, а это {name}.',
+  'The file picker did not open: {error}': 'Окно выбора файла не открылось: {error}',
+  'The file picker is only available in the MDhub window for Windows.': 'Выбор файла есть только в окне MDhub для Windows.',
+  'The picker is already open.': 'Окно выбора уже открыто.',
+  'This is not a file: {path}': 'Это не файл: {path}',
+  'Not available for files without a project.': 'Для файлов без проекта недоступно.',
   'The folder picker did not open: {error}': 'Окно выбора папки не открылось: {error}',
   'The spell check did not start: {error}': 'Проверка орфографии не запустилась: {error}',
   'Windows has no dictionaries for the languages: {langs}. Add the language in Windows settings ("Time & language → Language").':

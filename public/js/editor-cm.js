@@ -239,10 +239,60 @@ function prefixTo(doc, node) {
   if (name === 'TaskMarker') return node.to + sp;
   return -1;
 }
-/** Hidden marks at the start of a line: { start, end }; start — after the indent, end — where text begins (start if none). */
+/**
+ * Item geometry for the display: { pad — CSS offset of the item text from the line padding (with the parent items),
+ * w — marker width, col — text column in the file, num — the visible marker «1. » to widen: { from, to, w } }.
+ * Marker width: «•» — 1em (the widget), a task checkbox — 22px, a number — by the longest number of its list.
+ */
+function itemGeo(doc, item, cache) {
+  let g = cache.get(item.from);
+  if (g) return g;
+  const mark = item.firstChild, list = item.parent, line = doc.lineAt(item.from);
+  const task = mark.nextSibling?.name === 'Task', sp = /^ */.exec(doc.sliceString(mark.to, Math.min(line.to, mark.to + 5)))[0].length;
+  let w, num = null;
+  if (list.name === 'BulletList' && sp) w = task ? '22px' : '1em';
+  else {
+    let len = mark.to - mark.from;
+    if (list.name === 'OrderedList') {
+      const key = `list:${list.from}`;
+      len = cache.get(key) ?? 0;
+      if (!len) {
+        for (let it = list.firstChild; it; it = it.nextSibling) if (it.firstChild?.name === 'ListMark') len = Math.max(len, it.firstChild.to - it.firstChild.from);
+        cache.set(key, len);
+      }
+    }
+    const nw = `${(len * 0.6 + 0.3).toFixed(1)}em`;
+    num = { from: mark.from, to: mark.to + (sp ? 1 : 0), w: nw };
+    w = task ? `${nw} + 22px` : nw;
+  }
+  const up = list.parent?.name === 'ListItem' ? itemGeo(doc, list.parent, cache) : null;
+  g = { pad: up ? `${up.pad} + ${w}` : w, w, col: mark.to - line.from + (sp >= 1 && sp <= 4 ? sp : 1), num };
+  cache.set(item.from, g);
+  return g;
+}
+/**
+ * A line inside a list item (not in a quote): { g — item geometry, first — the marker line, hide — end of the hidden
+ * indent: all of it before the marker, up to the item text column on continuation lines }; null otherwise.
+ */
+function listLine(state, line, cache = new Map()) {
+  const ws = line.from + /^[ \t]*/.exec(line.text)[0].length;
+  if (ws === line.to) return null;
+  let item = null;
+  for (let n = syntaxTree(state).resolveInner(ws, 1); n; n = n.parent) {
+    if (n.name === 'Blockquote') return null;
+    if (n.name === 'ListItem' && !item) item = n;
+  }
+  if (!item || item.firstChild?.name !== 'ListMark') return null;
+  const g = itemGeo(state.doc, item, cache), first = item.from >= line.from;
+  return { g, first, hide: first ? item.from : line.from + Math.min(ws - line.from, g.col) };
+}
+/**
+ * Hidden marks at the start of a line: { start, end }; start — after the indent (the line start if a list hides the
+ * whole indent), end — where text begins (start if none).
+ */
 function linePrefix(state, line) {
-  const doc = state.doc, tree = syntaxTree(state), start = line.from + /^\s*/.exec(line.text)[0].length;
-  let end = start;
+  const doc = state.doc, tree = syntaxTree(state), ws = line.from + /^\s*/.exec(line.text)[0].length;
+  let end = ws;
   for (let i = 0; i < 12; i++) {
     const n = tree.resolveInner(end, 1);
     if (n.from !== end) break;
@@ -250,6 +300,7 @@ function linePrefix(state, line) {
     if (to <= end) break;
     end = to;
   }
+  const start = ws > line.from && listLine(state, line)?.hide === ws ? line.from : ws;
   return { start, end };
 }
 /** Start of the chain of hidden inline marks ending at pos (pos itself if there is no mark to the left). */
@@ -333,6 +384,15 @@ function backspace(view) {
   }
   // line below a code block: an empty one is deleted as usual, from a non-empty one the caret goes to the end of the code
   if (up && line.text.trim() !== '') return moveTo(view, state.doc.line(line.number - 2).to);
+  // text start of a list continuation line: the hidden indent goes away with the line break — the line joins the one above;
+  // an empty line above is removed instead (without the indent the line would leave the list)
+  const cont = sel.head > line.from && line.number > 1 ? listLine(state, line) : null;
+  if (cont && !cont.first && sel.head === cont.hide && linePrefix(state, line).start === line.from) {
+    const prev = state.doc.line(line.number - 1), blank = prev.text.trim() === '';
+    const from = blank ? prev.from : prev.to, to = blank ? line.from : sel.head;
+    view.dispatch({ changes: { from, to }, selection: { anchor: blank ? sel.head - (to - from) : from }, scrollIntoView: true, userEvent: 'delete' });
+    return true;
+  }
   const p = marksBefore(state, sel.head);
   if (p === sel.head && !insideBox(state, p, -1)) return false;
   const pre = linePrefix(state, line), before = syntaxTree(state).resolveInner(p, -1);
@@ -635,9 +695,20 @@ const lineCode = Decoration.line({ class: 'cm-md-code', attributes: noSpell }), 
 const lineFence = Decoration.line({ class: 'cm-md-fence', attributes: noSpell }), lineFenceLang = Decoration.line({ class: 'cm-md-fence lang', attributes: noSpell });
 const lineFront = Decoration.line({ class: 'cm-md-front', attributes: noSpell }), markDone = Decoration.mark({ class: 'cm-md-done' }), markLink = Decoration.mark({ class: 'cm-md-link' });
 const bullet = Decoration.replace({ widget: new TextWidget('cm-md-bullet', '•') }), rule = Decoration.replace({ widget: new TextWidget('cm-md-hr') });
-const listPads = [];
-/** Line padding of a nested item: 22px — the regular line padding, plus 1.6em per level. */
-const listPad = (lvl) => (listPads[lvl] ??= Decoration.line({ attributes: { style: `padding-left: calc(22px + ${lvl * 1.6}em)` } }));
+const listDecos = new Map();
+/** A list line: padding up to the item text; the first line is pulled back by the marker width (hanging indent). */
+const listDeco = (pad, w) => {
+  const style = `padding-left: calc(22px + ${pad})${w ? `; text-indent: calc(-1 * (${w}))` : ''}`;
+  let d = listDecos.get(style);
+  if (!d) listDecos.set(style, (d = Decoration.line({ class: 'cm-md-li', attributes: { style } })));
+  return d;
+};
+const numDecos = new Map();
+const numDeco = (w) => {
+  let d = numDecos.get(w);
+  if (!d) numDecos.set(w, (d = Decoration.mark({ class: 'cm-md-num', attributes: { style: `min-width: ${w}` } })));
+  return d;
+};
 const checkbox = [Decoration.replace({ widget: new CheckWidget(false) }), Decoration.replace({ widget: new CheckWidget(true) })];
 
 /** A top-level block (table, file header) shown entirely as a widget: { from, to, src } or null. */
@@ -654,16 +725,21 @@ function decorate(view, hideMarks, hooks) {
   const { state } = view, doc = state.doc, out = [], solid = [];
   const lines = (from, to, deco) => { for (let n = doc.lineAt(from).number, e = doc.lineAt(Math.max(from, to - 1)).number; n <= e; n++) out.push(deco.range(doc.line(n).from)); };
   const replace = (deco, from, to) => { if (to > from) { const r = deco.range(from, to); out.push(r); solid.push(r); } };
-  // nested item: indent spaces are hidden (2–3, barely visible in a proportional font), the level is shown by line padding
-  const listLevel = (mark) => {
-    const line = doc.lineAt(mark.from);
-    if (mark.from === line.from || doc.sliceString(line.from, mark.from).trim()) return;
-    let lvl = -1;
-    for (let p = mark.parent; p; p = p.parent) if (p.name === 'ListItem') lvl++;
-    replace(hidden, line.from, mark.from);
-    if (lvl > 0) out.push(listPad(lvl).range(line.from));
+  // list lines: the indent spaces are hidden, the level and the item text column are shown by line padding (listLine)
+  const geo = new Map(), seen = new Set();
+  const listLines = (from, to) => {
+    for (let n = doc.lineAt(from).number, e = doc.lineAt(to).number; n <= e; n++) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      const line = doc.line(n), l = listLine(state, line, geo);
+      if (!l) continue;
+      out.push(listDeco(l.g.pad, l.first ? l.g.w : '').range(line.from));
+      replace(hidden, line.from, l.hide);
+      if (l.first && l.g.num) out.push(numDeco(l.g.num.w).range(l.g.num.from, l.g.num.to));
+    }
   };
   for (const { from, to } of view.visibleRanges) {
+    if (hideMarks) listLines(from, to);
     syntaxTree(state).iterate({
       from, to,
       enter(node) {
@@ -713,7 +789,6 @@ function decorate(view, hideMarks, hooks) {
         if (name === 'HorizontalRule') { replace(rule, node.from, node.to); return; }
         if (name !== 'HeaderMark' && name !== 'QuoteMark' && name !== 'ListMark' && name !== 'TaskMarker') return;
         const n = node.node, end = prefixTo(doc, n);
-        if (name === 'ListMark') listLevel(n);
         if (name === 'TaskMarker') {
           const done = /x/i.test(doc.sliceString(n.from, n.to));
           replace(checkbox[done ? 1 : 0], n.from, end);

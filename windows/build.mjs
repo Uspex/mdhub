@@ -1,7 +1,8 @@
 // MDhub window for Windows: builds MDhub.exe and installs it for the current user (no administrator rights).
 //   node app\windows\build.mjs                 — build dist\windows\MDhub.exe (with the .NET Framework compiler shipped in Windows)
 //   node app\windows\build.mjs --install       — build and install: Start menu and desktop shortcuts, MDhub in
-//                                               "Open with" for .md, server autostart at Windows sign-in
+//                                               "Open with" for .md, .json, .canvas and images, server autostart at
+//                                               Windows sign-in
 //   node app\windows\build.mjs --install --no-autostart — the same without autostart
 //   node app\windows\build.mjs --install --prebuilt     — don't build, take the ready app\releases\windows\MDhub.exe
 //                                               (also when the csc.exe compiler is missing)
@@ -43,7 +44,7 @@ function build() {
   }
   try {
     run(csc(), ['/nologo', '/target:winexe', '/optimize+', `/out:${EXE}`, `/win32icon:${path.join(DIR, 'mdhub.ico')}`,
-      `/win32manifest:${path.join(DIR, 'MDhub.manifest')}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', path.join(DIR, 'MDhub.cs'), path.join(DIR, 'Spell.cs')]);
+      `/win32manifest:${path.join(DIR, 'MDhub.manifest')}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Core.dll', '/r:Microsoft.CSharp.dll', path.join(DIR, 'MDhub.cs'), path.join(DIR, 'Spell.cs')]);
   } catch (e) {
     if (e.code === 'EBUSY' || /being used|используется/i.test(String(e.stdout) + e.message)) throw new Error('MDhub.exe is in use: close it and build again.');
     throw new Error(`Build failed:\n${e.stdout || e.message}`);
@@ -53,6 +54,7 @@ function build() {
 
 // ---------- install ----------
 const KEY = 'HKCU\\Software\\Classes';
+const OPEN_WITH = ['.md', '.json', '.canvas', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'];
 const RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const reg = (...a) => run('reg', [...a, '/f']);
 const regDel = (...a) => { try { reg('delete', ...a); } catch { /* already gone */ } };
@@ -78,8 +80,9 @@ function install() {
   reg('add', `${KEY}\\.md\\OpenWithProgids`, '/v', 'MDhub.md', '/d', '');
   reg('add', `${KEY}\\Applications\\MDhub.exe`, '/v', 'FriendlyAppName', '/d', 'MDhub');
   reg('add', `${KEY}\\Applications\\MDhub.exe\\shell\\open\\command`, '/ve', '/d', `${q} "%1"`);
-  reg('add', `${KEY}\\Applications\\MDhub.exe\\SupportedTypes`, '/v', '.md', '/d', '');
-  console.log('"Open with → MDhub" for .md: on');
+  // the other files MDhub opens (outside the projects — the «Файлы» list): MDhub in their "Open with" list too
+  for (const ext of OPEN_WITH) reg('add', `${KEY}\\Applications\\MDhub.exe\\SupportedTypes`, '/v', ext, '/d', '');
+  console.log(`"Open with → MDhub" for ${OPEN_WITH.join(', ')}: on`);
   if (has('--no-autostart')) { regDel(RUN, '/v', 'MDhub'); console.log('Autostart: off'); } else {
     reg('add', RUN, '/v', 'MDhub', '/d', `${q} --server`);
     console.log('Server autostart at Windows sign-in: on');

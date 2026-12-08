@@ -16,6 +16,8 @@ import { createAuth } from './auth.mjs';
 import { createSyncServer, createSyncClient } from './sync.mjs';
 import { versionInfo } from './version.mjs';
 import { createDesktop } from './desktop.mjs';
+import { createLoose } from './loose.mjs';
+import { FILES } from '../public/js/shared/loose.js';
 import { tr, trSrv, setDefaultLang } from './i18n.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); // code: mdhub\app
@@ -99,8 +101,10 @@ function addProject({ title, root, create }) {
   return SERVER ? { id, title } : { id, title, root };
 }
 
-// MDhub window for Windows (local mode): .md from Explorer, folder picking via the system dialog (server/desktop.mjs)
-const desktop = createDesktop({ settings, loadProjects, addProject, home: HOME });
+// files without a project (task 60): the «Файлы» (Files) list — project FILES, only on a PC (server/loose.mjs)
+const loose = SERVER ? null : createLoose({ data: settings.data });
+// MDhub window for Windows (local mode): a file from Explorer, folder and file picking via the system dialog (server/desktop.mjs)
+const desktop = createDesktop({ settings, loadProjects, addProject, home: HOME, loose });
 
 function setRemote(id, remote) {
   const projects = loadProjects();
@@ -126,7 +130,7 @@ const touched = (fn) => (q, b) => { const r = fn(q, b); sync.soon(b.project); re
 
 // ---------- API ----------
 const routes = {
-  'GET /api/config': () => ({ name: 'mdhub', ...self(), boot: BOOT, port: PORT, mode: settings.mode, sync: sync.enabled, pickFolder: desktop.pickFolder(), spell: desktop.spell(), lang: settings.lang, langSet: settings.langSet }),
+  'GET /api/config': () => ({ name: 'mdhub', ...self(), boot: BOOT, port: PORT, mode: settings.mode, sync: sync.enabled, pickFolder: desktop.pickFolder(), spell: desktop.spell(), loose: !SERVER, dropOpen: desktop.drop(), lang: settings.lang, langSet: settings.langSet }),
   // the language chosen in the editor (first start, Settings) → MDHUB_LANG in .env: logs, mdhub.cmd and MDhub.exe follow it.
   // Only on a PC (local); on a server the installer manages MDHUB_LANG.
   'POST /api/lang': (q, b) => {
@@ -172,11 +176,17 @@ const routes = {
   'POST /api/sync/conflict': async (q, b, req) => { projectRoot(b.project); await sync.resolveConflict(b.project, b.path, b.action, b.content); return sync.status(req); },
   'GET /api/sync/preview': (q) => { projectRoot(q.project); return sync.preview(q.project, q.path); },
   'POST /api/sync/deletions':async (q, b, req) => { projectRoot(b.project); await sync.resolveDeletions(b.project, b.action, b.paths); return sync.status(req); },
-  // on a server folder paths stay on the server: the list carries only id, title and availability
+  // on a server folder paths stay on the server: the list carries only id, title and availability; on a PC — also how many
+  // files the «Файлы» list has
   'GET /api/projects': () => ({ projects: loadProjects().map((p) => {
     const available = fs.existsSync(p.root);
     return SERVER ? { id: p.id, title: p.title, available } : { ...p, available };
-  }) }),
+  }), ...(SERVER ? {} : { files: loose.present().length }) }),
+  // a file by its full path (Open file…, dropped into the window): its project or the «Файлы» list
+  'POST /api/open-file': (q, b) => { if (SERVER) throw new HubError(404, 'No such method.'); return desktop.openPath(b.path); },
+  'POST /api/loose/add': (q, b) => { if (SERVER) throw new HubError(404, 'No such method.'); return { path: loose.add(path.resolve(String(b.path ?? ''))) }; },
+  'POST /api/loose/remove': (q, b) => { if (SERVER) throw new HubError(404, 'No such method.'); loose.remove(b.path); return {}; },
+  'POST /api/loose/project': (q, b) => { if (SERVER) throw new HubError(404, 'No such method.'); return desktop.connect(b.path); },
   // on a server a project folder is only a slug inside the projects folder; a full path comes only on a PC
   'POST /api/projects': (q, b) => (SERVER ? addServerProject(b) : addProject(b)),
   'POST /api/projects/rename': (q, b) => {
@@ -220,6 +230,9 @@ const routes = {
   'POST /api/image/replace': touched((q, b) => store.replaceImage(projectRoot(b.project), b.path, Buffer.from(String(b.data ?? ''), 'base64'))),
   'POST /api/server/stop': () => { setTimeout(() => process.exit(0), 100); return {}; },
 };
+
+// requests about a project that make no sense for files without one (the «Файлы» list refuses them)
+const PROJECT_API = new Set(Object.keys(routes).filter((k) => /^(GET|POST|PUT) \/api\/(slug|create|title|order|move|copy|favorites|delete|trash|upload|sync\/)/.test(k)));
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -309,7 +322,13 @@ const server = http.createServer(async (req, res) => {
       if (key === 'POST /api/logout' && SERVER) return send(res, 200, {}, undefined, { 'Set-Cookie': auth.clear() });
       if (!authed && !PUBLIC_API.has(key)) return send(res, 401, { error: tr(req, 'Login required.'), login: true });
       const body = req.method === 'GET' ? {} : await readBody(req);
-      const out = (await handler(Object.fromEntries(url.searchParams), body, req)) ?? {};
+      const query = Object.fromEntries(url.searchParams);
+      // the «Файлы» list (project FILES): its own handlers for the project requests it supports, the rest — refused
+      let run = handler;
+      if (loose && (req.method === 'GET' ? query : body).project === FILES) {
+        run = loose.routes[key] ?? (PROJECT_API.has(key) ? () => { throw new HubError(400, 'Not available for files without a project.'); } : handler);
+      }
+      const out = (await run(query, body, req)) ?? {};
       return send(res, 200, key === 'GET /api/config' ? { ...out, authed } : out);
     }
     if (req.method !== 'GET') return send(res, 405, tr(req, 'Method not supported'), 'text/plain; charset=utf-8');
@@ -323,6 +342,10 @@ const server = http.createServer(async (req, res) => {
       const [, , id, ...rest] = decodeURIComponent(url.pathname).split('/');
       const rel = rest.join('/');
       if (!IMAGES.has(path.extname(rel).toLowerCase())) return send(res, 403, tr(req, 'Images only'), 'text/plain; charset=utf-8');
+      if (id === FILES && loose) { // a file without a project: any image by its full path
+        const abs = loose.image(rel);
+        return serveFile(req, res, abs, path.parse(abs).root.replace(/[\\/]+$/, ''));
+      }
       const root = projectRoot(id);
       return serveFile(req, res, store.resolveIn(root, rel), root);
     }

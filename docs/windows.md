@@ -8,10 +8,10 @@ computer. It works offline and needs no server.
 What you get:
 
 - **Start menu and desktop shortcuts**;
-- **MDhub in "Open with" for `.md` files** — a file inside a connected folder opens in its project; a file elsewhere
-  connects its folder as a new project;
+- **MDhub in "Open with" for `.md`, `.json`, `.canvas` and images** — a file inside a connected folder opens in its project; a file elsewhere opens in **Файлы** (Files), its folder is not connected (see [local.md](local.md#files-without-a-project)); a folder is connected as a project;
 - **one window** — opening another file brings the existing window to the front;
-- **Открыть…** (Open…) in the project list uses the standard Windows folder picker;
+- **Открыть…** (Open…) in the project list uses the standard Windows folder picker, **Открыть файл…** (Open file…) — the file picker;
+- **a file dropped into the window** opens: MDhub finds its path in open Explorer windows, on the desktop, in Downloads and Documents;
 - **Орфография** (Spelling) button: checks the document with Windows dictionaries (languages — in **Настройки**, Settings);
 - **autostart** of the MDhub server when you sign in to Windows (optional).
 

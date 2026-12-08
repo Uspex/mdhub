@@ -38,7 +38,7 @@ export function findLinks(text) {
   return out.sort((a, b) => a.start - b.start);
 }
 
-const encode = (p) => p.replace(/ /g, '%20');
+export const encode = (p) => p.replace(/ /g, '%20');
 
 /**
  * Rewrite the links of one file when moving from → to (a file or a folder).

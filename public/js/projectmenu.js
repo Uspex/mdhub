@@ -1,7 +1,8 @@
 // Project button in the header and its dropdown: «Открыть…», projects with paths, «Редактировать проекты» at the bottom.
 // In edit mode each project has rename, copy path, remove from list (files stay on disk).
 import { h } from './dom.js';
-import { t } from './i18n.js';
+import { t, tn } from './i18n.js';
+import { FILES } from './shared/loose.js';
 
 const COLORS = ['#1f8f9c', '#b7791f', '#a3438f', '#c8643a', '#5a64c8', '#7c9a3a', '#3f8fbf', '#9a5bd0'];
 
@@ -21,7 +22,8 @@ const badge = (p, cls = '') => h('span', { class: `pbadge ${cls}`, style: `backg
 
 /**
  * btn — the header button; cb: projects(), current(), select(id), open(), rename(p), copy(p), remove(p);
- * remote() — server projects not on this PC ([{ id, title }], the «On the server» section), adopt(r), ignore(r).
+ * remote() — server projects not on this PC ([{ id, title }], the «On the server» section), adopt(r), ignore(r);
+ * files() — how many files the «Файлы» (Files) list has (null — no such list: a server), openFile() — «Открыть файл…».
  * rename and remove return a promise; after them the list reopens in edit mode.
  */
 export function createProjectMenu(btn, cb) {
@@ -49,6 +51,14 @@ export function createProjectMenu(btn, cb) {
     } else r.onclick = () => { close(); if (!cur) cb.select(p.id); };
     return r;
   }
+  // the «Файлы» list (files without a project, task 60): a row under the projects while it has files or is open
+  function filesRow() {
+    const cur = cb.current() === FILES, n = cb.files();
+    const r = h('div', { class: `pm-proj files${cur ? ' cur' : ''}` }, h('span', { class: 'pbadge files' }, h('span', { class: 'ico other' })),
+      h('span', { class: 'pm-text' }, h('span', { class: 'pm-title', text: t('Files') }), h('span', { class: 'pm-path', text: tn(n, '{n} file', '{n} files') })));
+    if (!editing) r.onclick = () => { close(); if (!cur) cb.select(FILES); };
+    return r;
+  }
   // a server project not on this PC: a click — add it (folder + link); in edit mode «×» — don't offer it again
   function remoteRow(r) {
     const el2 = h('div', { class: 'pm-proj remote', 'data-tip': editing ? null : t('Add to this PC') },
@@ -68,10 +78,12 @@ export function createProjectMenu(btn, cb) {
       // on a server there is no folder to open — a new project is created in the server's projects folder
       cb.server ? item('', 'dir-plus', t('New project…'), () => { close(); cb.open(); })
         : item('', 'dir', t('Open…'), () => { close(); cb.open(); }),
+      cb.files ? item('', 'other', t('Open file…'), () => { close(); cb.openFile(); }) : null,
       h('div', { class: 'sep' }),
       h('div', { class: 'pm-head', text: t('Projects') }),
       list.length ? h('div', { class: 'pm-list' }, list.map(row))
         : h('div', { class: 'pm-empty', text: cb.server ? t('The list is empty — create a project with «New project…».') : t('The list is empty — add a folder with «Open…».') }),
+      cb.files && (cb.files() || cb.current() === FILES) ? h('div', { class: 'pm-list' }, filesRow()) : null,
       remote.length ? [h('div', { class: 'pm-head', text: t('On the server') }), h('div', { class: 'pm-list' }, remote.map(remoteRow))] : null,
       h('div', { class: 'sep' }),
       editing ? item('pm-edit', 'check', t('Done'), () => show(false))
@@ -91,6 +103,11 @@ export function createProjectMenu(btn, cb) {
   return {
     /** Update the button: icon and title of the current project. */
     render() {
+      if (cb.current() === FILES) {
+        btn.replaceChildren(h('span', { class: 'pbadge sm files' }, h('span', { class: 'ico other' })), h('span', { class: 'pb-title', text: t('Files') }), h('span', { class: 'ico chev-down' }));
+        btn.dataset.tip = t('Open the project list');
+        return;
+      }
       const p = cb.projects().find((x) => x.id === cb.current());
       btn.replaceChildren(...(p ? [badge(p, 'sm'), h('span', { class: 'pb-title', text: p.title })] : [h('span', { class: 'pb-title', text: t('Projects') })]),
         h('span', { class: 'ico chev-down' }));

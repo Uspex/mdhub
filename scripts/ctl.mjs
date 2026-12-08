@@ -1,6 +1,6 @@
 // Server control: mdhub.cmd (= node app/scripts/ctl.mjs) [start] | stop | restart | status | logs | window
 // window [--file <path>] [--existing] — the MDhub window for Windows (called by MDhub.exe): starts the server if needed and
-// opens Edge in app mode with its own profile; --file — open a .md (its folder is added as a project if missing);
+// opens Edge in app mode with its own profile; --file — open a file (in its project, outside the projects — in «Файлы») or a folder (added as a project if missing);
 // --existing — a window is already open: the file is handed to it, no new window.
 // No argument — start (this is how mdhub.cmd works on double click): server in the background, log logs/mdhub.log.
 // Port and the rest — from .env (server/env.mjs); --env <file> is passed on to the server.

@@ -309,4 +309,6 @@ export default {
   'Heart': 'Сердце',
   'Line thickness': 'Толщина линии',
   'Custom color': 'Свой цвет',
+  // tree: the «Файлы» list (task 60)
+  'No files. Open one with «Open file…» or drop it here.': 'Файлов нет. Откройте файл через «Открыть файл…» или перетащите его сюда.',
 };

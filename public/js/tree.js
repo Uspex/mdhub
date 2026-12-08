@@ -2,23 +2,26 @@
 import { h } from './dom.js';
 import { dirname, isInside } from './shared/paths.js';
 import { t } from './i18n.js';
+import { osPath } from './shared/loose.js';
 
 /**
  * cb: open(node), menu(node | null, x, y), move(node, toDir, order), copy(node, toDir, order — the copy's place is null),
  * key(node, 'rename' | 'delete')
  * Nodes: 'dir' (extra — a folder without md, visible only in «Показывать все файлы» mode), 'file' — md, 'asset' — other
  * file (only in that same mode; open receives it too — main.js decides what to do with it).
+ * A root with flat (the «Файлы» list, task 60): files by their full path, one level, the folder name next to the title;
+ * no dragging, no favorites; of the keys — Enter and Delete (cb.key 'delete' — off the list).
  */
 const IMG = /.(png|jpe?g|gif|webp|svg)$/i;
 export const isImage = (name) => IMG.test(name);
-const icoOf = (node) => (node.type === 'dir' ? 'dir' : node.type === 'asset' ? (isImage(node.name) ? 'img' : 'other')
+const icoOf = (node) => (node.type === 'dir' ? 'dir' : isImage(node.name) ? 'img' : node.type === 'asset' ? 'other'
   : /\.json$/i.test(node.name) ? 'json' : /\.canvas$/i.test(node.name) ? 'canvas' : 'md');
 /** favEl — the «Избранное» (Favorites) block above the tree; cb.favorites(paths) saves its new list. */
 export function createTree(el, cb, favEl = null) {
   // finger: HTML5 drag doesn't work on touch — a row is held, then dragged (holdDrag); rows get a «⋯» button with the
   // same menu as right click
   const touch = matchMedia('(pointer: coarse)').matches;
-  let root = null, project = '', selected = null, drag = null, dragFav = false;
+  let root = null, project = '', selected = null, drag = null, dragFav = false, flat = false;
   let favs = [], favClosed = localStorage.getItem('mdhub:favs') === 'closed';
   let cutPath = null; // cut in the tree (Ctrl+X) — the row is dimmed until it is pasted
   let favExp = new Set(); // folders expanded inside the favorites block (mdhub:favexp:<project>), apart from the tree
@@ -37,14 +40,14 @@ export function createTree(el, cb, favEl = null) {
 
   function row(node, depth) {
     const isDir = node.type === 'dir', asset = node.type === 'asset', img = asset && isImage(node.name);
-    const tip = asset ? (img ? t('{path} — image: click to open in a tab', { path: node.path }) : t('{path} — MDhub opens only .md files and images', { path: node.path }))
+    const tip = flat ? osPath(node.path) : asset ? (img ? t('{path} — image: click to open in a tab', { path: node.path }) : t('{path} — MDhub opens only .md files and images', { path: node.path }))
       : node.extra ? t('{path} — no .md in the folder, visible in «Show all files» mode', { path: node.path })
       : node.titled ? node.path : t('{path} — no title, the name on disk is shown', { path: node.path });
     // a favorite at the root level needs room for its star — then the whole tree moves right by it
     const pad = (favs.some((p) => !p.includes('/') && byPath.has(p)) ? 20 : 6) + depth * (innerWidth <= 760 ? 14 : 18);
     const r = h('div', {
       class: `row ${isDir ? 'dir' : asset ? 'file asset' : 'file'}${isDir && expanded.has(node.path) ? ' open' : ''}${node.titled ? '' : ' untitled'}${node.extra ? ' extra' : ''}${selected === node.path ? ' sel' : ''}${openTabs.has(node.path) ? ' open-tab' : ''}${cutPath && isInside(node.path, cutPath) ? ' cut' : ''}`,
-      style: `padding-left:${pad}px`, draggable: touch ? null : 'true', dataset: { path: node.path },
+      style: `padding-left:${pad}px`, draggable: touch || flat ? null : 'true', dataset: { path: node.path },
       'data-tip': tip,
     },
     h('span', { class: 'chev' }),
@@ -52,6 +55,7 @@ export function createTree(el, cb, favEl = null) {
     favs.includes(node.path) ? h('span', { class: 'ico star-fill fav-mark', style: `left:${pad - 14}px`, 'data-tip': t('In favorites') }) : null,
     h('span', { class: `ico ${icoOf(node)}` }),
     h('span', { class: 'name', text: marks.get(node.path)?.kind === 'copy' ? t('server version') : node.title }),
+    flat ? h('span', { class: 'slug', text: node.folder }) : null,
     markOf(node),
     dirtyTabs.has(node.path) ? h('span', { class: 'mod', 'data-tip': t('Unsaved changes') }) : null,
     touch ? h('button', { class: 'more', type: 'button', 'aria-label': t('Actions'), onclick: (e) => {
@@ -71,6 +75,7 @@ export function createTree(el, cb, favEl = null) {
       if (hold) return; // the long press of a finger — holdDrag decides: drag or the menu on release
       selected = node.path; render(); cb.menu(node, e.clientX, e.clientY);
     };
+    if (flat) return r;
     if (touch) holdDrag(r, node, false);
     r.ondragstart = (e) => {
       dragFav = false;
@@ -432,7 +437,7 @@ export function createTree(el, cb, favEl = null) {
     el.replaceChildren();
     renderFavs();
     if (!root) return;
-    if (!root.children.length) el.append(h('div', { class: 'tree-empty', text: t('The project has no files yet. Create the first one with «New file».') }));
+    if (!root.children.length) el.append(h('div', { class: 'tree-empty', text: flat ? t('No files. Open one with «Open file…» or drop it here.') : t('The project has no files yet. Create the first one with «New file».') }));
     else renderInto(el, root, 0);
     el.scrollTop = top;
   }
@@ -456,6 +461,7 @@ export function createTree(el, cb, favEl = null) {
   el.onkeydown = (e) => {
     const node = byPath.get(selected);
     if (!node || !selected) return;
+    if (flat && e.key !== 'Delete' && e.key !== 'Enter') return;
     if (e.key === 'F2' && node.type !== 'asset') { e.preventDefault(); cb.key(node, 'rename'); }
     else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.code === 'KeyX' || e.code === 'KeyC')) {
       e.preventDefault(); cb.key(node, e.code === 'KeyX' ? 'cut' : 'copy'); // Ctrl+V — the paste event (main.js)
@@ -487,6 +493,7 @@ export function createTree(el, cb, favEl = null) {
         selected = null;
       }
       root = newRoot; byPath.clear(); parentOf.clear();
+      flat = !!root?.flat;
       favs = root?.favorites || [];
       if (root) index(root, null);
       if (selected && !byPath.has(selected)) selected = null;

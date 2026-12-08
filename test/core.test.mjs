@@ -914,3 +914,73 @@ test('outline: headings with positions, frontmatter and code skipped', () => {
   assert.equal(sectionAt(items, 10), 1);
   assert.equal(sectionAt(items, 99), 4);
 });
+
+test('files without a project: paths across disks, the list, reading, saving, images next to the file', async () => {
+  const { splitRoot, resolveFrom, relativeFrom, osPath, LOOSE_EXT } = await import('../public/js/shared/loose.js');
+  const { createLoose, keyOf, absOf } = await import('../server/loose.mjs');
+  assert.deepEqual(splitRoot('C:/Docs/a.md'), ['C:', 'Docs/a.md']);
+  assert.deepEqual(splitRoot('//srv/share/x/a.md'), ['//srv/share', 'x/a.md']);
+  assert.deepEqual(splitRoot('/home/u/a.md'), ['', 'home/u/a.md']);
+  assert.equal(resolveFrom('C:/Docs/notes', '../img/a.png'), 'C:/Docs/img/a.png');
+  assert.equal(resolveFrom('C:', 'a.md'), 'C:/a.md');
+  assert.equal(resolveFrom('//srv/share/x', 'b.md'), '//srv/share/x/b.md');
+  assert.equal(resolveFrom('C:/Docs', '../../a.md'), null, 'above the disk root');
+  assert.equal(relativeFrom('C:/Docs/notes', 'C:/Docs/img/a.png'), '../img/a.png');
+  assert.equal(relativeFrom('C:/Docs', 'D:/a.md'), null, 'another disk');
+  assert.equal(relativeFrom('c:/Docs', 'C:/Docs/a.md'), 'a.md');
+  assert.equal(osPath('C:/Docs/a.md'), 'C:\\Docs\\a.md');
+  assert.ok(LOOSE_EXT.test('a.canvas') && LOOSE_EXT.test('b.JPG') && !LOOSE_EXT.test('c.pdf'));
+
+  const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mdhub-loose-'));
+  const data = path.join(tmp, 'data'), docs = path.join(tmp, 'Мои документы');
+  fs.mkdirSync(docs, { recursive: true });
+  const a = path.join(docs, 'note.md'), b = path.join(docs, 'data.json');
+  fs.writeFileSync(a, '\uFEFF# Заметка\r\n\r\nтекст\r\n');
+  fs.writeFileSync(b, '{}\n');
+  fs.writeFileSync(path.join(docs, 'other.pdf'), 'x');
+  fs.writeFileSync(path.join(docs, '.kb.json'), JSON.stringify({ titles: { 'data.json': 'Данные' } }));
+  const loose = createLoose({ data });
+  // the list: a new file goes first, a known one keeps its place, case on Windows doesn't make a second entry
+  const ka = loose.add(a), kb = loose.add(b);
+  assert.equal(ka, keyOf(a));
+  assert.deepEqual(loose.load(), [kb, ka]);
+  if (process.platform === 'win32') assert.equal(loose.add(a.toUpperCase()), ka);
+  assert.equal(loose.load().length, 2);
+  assert.throws(() => loose.add(path.join(docs, 'other.pdf')), /MDhub opens/);
+  assert.throws(() => loose.add(path.join(docs, 'nope.md')), (e) => e.status === 404);
+  assert.throws(() => absOf('note.md'), /Invalid path/);
+  const t = loose.tree();
+  assert.equal(t.tree.flat, true);
+  assert.deepEqual(t.tree.children.map((n) => [n.path, n.title, n.folder]), [[kb, 'Данные', 'Мои документы'], [ka, 'note', 'Мои документы']]);
+  // reading and saving: line endings and BOM stay; a version check
+  const r = loose.routes;
+  const doc = r['GET /api/file']({ path: ka });
+  assert.equal(doc.content, '# Заметка\n\nтекст\n');
+  assert.equal(doc.path, ka);
+  const w = r['PUT /api/file']({}, { path: ka, content: '# Заметка\n\nновый текст\n', hash: doc.hash });
+  assert.equal(w.changed, true);
+  assert.equal(w.before, undefined);
+  assert.equal(fs.readFileSync(a, 'utf8'), '\uFEFF# Заметка\r\n\r\nновый текст\r\n');
+  assert.throws(() => r['PUT /api/file']({}, { path: ka, content: 'x', hash: doc.hash }), (e) => e.status === 409);
+  assert.equal(r['GET /api/stat']({ path: ka }).hash, w.hash);
+  // an image goes into img next to the file; a link removed from the text does not send it anywhere (no trash)
+  const img = r['POST /api/image']({}, { doc: ka, name: 'Схема.png', data: PNG_1PX.toString('base64') });
+  assert.equal(img.path, `${keyOf(docs)}/img/shema.png`);
+  assert.ok(fs.existsSync(path.join(docs, 'img', 'shema.png')));
+  const h2 = r['GET /api/file']({ path: ka }).hash;
+  r['PUT /api/file']({}, { path: ka, content: '# Заметка\n\n![](img/shema.png)\n', hash: h2 });
+  r['PUT /api/file']({}, { path: ka, content: '# Заметка\n', hash: r['GET /api/file']({ path: ka }).hash });
+  assert.ok(fs.existsSync(path.join(docs, 'img', 'shema.png')), 'the image stays');
+  assert.ok(!fs.existsSync(path.join(docs, store.TRASH)), 'no trash next to the file');
+  assert.equal(loose.image(img.path), path.join(docs, 'img', 'shema.png'));
+  assert.equal(loose.image(ka), null);
+  // search over the md files of the list
+  assert.deepEqual(r['GET /api/search']({ q: 'заметка' }).files.map((f) => f.path), [ka]);
+  // a missing file is not shown, but stays in the list; removal from the list
+  fs.renameSync(b, b + '.bak');
+  assert.deepEqual(loose.tree().tree.children.map((n) => n.path), [ka]);
+  assert.equal(loose.load().length, 2);
+  loose.remove(kb); loose.remove(ka.toUpperCase());
+  assert.deepEqual(loose.load(), process.platform === 'win32' ? [] : [ka]);
+});

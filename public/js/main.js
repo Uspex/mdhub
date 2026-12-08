@@ -17,7 +17,8 @@ import { buildToolbar } from './toolbar.js';
 import { openSettings, applySettings, prefs, setPref, useOwnSpell } from './settings.js';
 import { slugify, isSlug } from './shared/slug.js';
 import { dirname, basename, stem, isInside, normalize, freeName } from './shared/paths.js';
-import { linkTo, folderToc, webHref } from './shared/links.js';
+import { linkTo, folderToc, webHref, encode } from './shared/links.js';
+import { FILES, LOOSE_EXT, resolveFrom, relativeFrom, osPath } from './shared/loose.js';
 import { serverProjects, adoptFresh, ignoreFresh } from './sync.js'; // sync indicator and logout (server mode); server projects not on this PC
 import { t, tn, lang, applyDom } from './i18n.js';
 import { askLanguageOnce } from './langpick.js';
@@ -43,10 +44,12 @@ const tree = createTree($('#tree'), {
   menu: nodeMenu,
   move: moveNode,
   copy: copyNode,
-  key: (node, what) => (what === 'rename' ? renameTitle(node) : what === 'cut' || what === 'copy' ? toClip(what, node)
+  key: (node, what) => (loose() ? (what === 'delete' ? unlist(node) : undefined)
+    : what === 'rename' ? renameTitle(node) : what === 'cut' || what === 'copy' ? toClip(what, node)
     : what === 'paste' ? pasteClip(node) : what === 'unclip' ? setClip(null) : removeNode(node)),
-  // files and folders from Explorer: the entries are taken right away, the browser empties dataTransfer after the drop
-  dropFiles: (dir, dt) => transferInto(dir, itemsFromDrop(dt)),
+  // files and folders from Explorer: the entries are taken right away, the browser empties dataTransfer after the drop;
+  // onto the «Файлы» list — they open
+  dropFiles: (dir, dt) => (loose() ? openDropped([...dt.files]) : transferInto(dir, itemsFromDrop(dt))),
   favorites: saveFavorites,
 }, $('#favs'));
 /** «Избранное» (Favorites): the list goes into the root .kb.json; the tree is reread — the block shows what the server kept. */
@@ -91,21 +94,33 @@ function renderOutline() {
 const outlineSoon = () => { if (!outlineT) outlineT = setTimeout(renderOutline, 80); };
 $('#editors').addEventListener('scroll', () => { if (outlineOn) outlineSoon(); }, true);
 const tabIcon = (path) => (isImage(path) ? 'img' : isJson(path) ? 'json' : isCanvas(path) ? 'canvas' : 'md');
-const projectTitle = () => S.projects.find((p) => p.id === S.project)?.title ?? '';
+const projectTitle = () => (loose() ? t('Files') : S.projects.find((p) => p.id === S.project)?.title ?? '');
+// ---------- the «Файлы» list (task 60): files without a project, the path — absolute (shared/loose.js) ----------
+function loose() { return S.project === FILES; }
+/** A link from the document fromFile to target: relative; in «Файлы» — null when they are on different disks. */
+const linkFrom = (fromFile, target) => {
+  if (!loose()) return linkTo(fromFile, target);
+  const r = relativeFrom(dirname(fromFile), target);
+  return r == null ? null : encode(r);
+};
+/** A link of the document docPath (decoded, without # and ?) → a path in the project, in «Файлы» — absolute (null — above the disk). */
+const pathFrom = (docPath, rel) => (loose() ? resolveFrom(dirname(docPath), rel) : normalize(dirname(docPath) ? `${dirname(docPath)}/${rel}` : rel));
 const fail = (e) => toast(e.message, true);
 // demo: everything except text editing is unavailable — a hint instead of a dialog that would save nothing
 
 // ---------- projects ----------
 async function loadProjects(selectId) {
-  S.projects = (await api.projects()).projects;
+  const r = await api.projects();
+  S.projects = r.projects; S.files = r.files ?? 0;
   const want = selectId ?? localStorage.getItem('mdhub:project');
-  const id = S.projects.some((p) => p.id === want) ? want : S.projects[0]?.id ?? null;
+  const id = (want === FILES && CONFIG.loose) || S.projects.some((p) => p.id === want) ? want : S.projects[0]?.id ?? null;
   await loadProject(id);
 }
 async function loadProject(id) {
   await flushAll();
   for (const x of S.tabs) x.ed.el.remove();
   S.tabs = []; S.active = null; S.project = id; S.rev = '';
+  $('#app').classList.toggle('loose', loose()); // «Файлы»: no new files and folders, trash, «all files»
   projectMenu.render();
   document.title = id ? `${projectTitle()} — MDhub` : 'MDhub';
   if (!id) { tree.set(null, ''); $('#tree').replaceChildren(h('div', { class: 'tree-empty', text: CONFIG.mode === 'server'
@@ -125,9 +140,12 @@ async function refreshTree() {
   if (r.rev === S.rev) return false;
   S.rev = r.rev;
   tree.set(r.tree, S.project);
+  if (loose()) S.files = r.tree.children.length;
   if (leftMode === 'find') finder.refresh();
   for (const x of S.tabs) {
     const node = tree.node(x.path);
+    // «Файлы»: a tab may hold a file off the list (an image from a document) — whether it is on disk, poll tells
+    if (loose()) { if (node) x.title = node.title; x.ed.refresh?.(); continue; }
     // images are in the tree only in "all files" mode; otherwise their disappearance is caught by poll, not the tree
     if (isImgTab(x) && !showAll) continue;
     x.gone = !node;
@@ -199,6 +217,8 @@ async function removeProject(p) {
 const projectMenu = createProjectMenu($('#btn-projects'), {
   projects: () => S.projects, current: () => S.project,
   select: (id) => loadProject(id).catch(fail), open: newProject, server: CONFIG.mode === 'server',
+  // the «Файлы» list (on a PC): how many files it has, «Открыть файл…» (Open file…)
+  files: CONFIG.loose ? () => S.files ?? 0 : null, openFile: openFileDialog,
   rename: renameProject, remove: removeProject, copy: (p) => copy(p.root),
   remote: serverProjects, adopt: adoptFresh, ignore: ignoreFresh,
   version: () => versionLabel,
@@ -291,18 +311,27 @@ async function openCanvas(path, show = true) {
   let doc;
   try { doc = await api.file(S.project, path); } catch (e) { fail(e); return; }
   const d = { path, title: tree.node(path)?.title ?? stem(basename(path)), hash: doc.hash, eol: doc.eol, saved: doc.content, dirty: false, gone: false, conflict: false, saving: null, timer: 0 };
+  const cardPath = (p) => (loose() ? resolveFrom(dirname(d.path), normalize(p)) : normalize(p));
   d.ed = createCanvasTab(doc.content, createJsonText, {
     change: () => onChange(d), status: () => { if (tab() === d) renderStatus(); },
     get viewKey() { return `mdhub:canvasview:${S.project}:${d.path}`; },
     openLink: (url) => openLink(d, url),
-    // a file card: the path is from the project root (JSON Canvas)
-    openFile: (p) => { const target = normalize(p); if (tree.node(target)?.type === 'file' || isImage(target)) { tree.reveal(target); openFile(target); } else toast(t('No file at this link: {path}', { path: target }), true); },
+    // a file card: the path is from the project root (JSON Canvas); in «Файлы» — from the canvas folder
+    openFile: (p) => {
+      const target = cardPath(p);
+      if (loose()) return isImage(target ?? '') ? openFile(target) : openLoose(target);
+      if (tree.node(target)?.type === 'file' || isImage(target)) { tree.reveal(target); openFile(target); } else toast(t('No file at this link: {path}', { path: target }), true);
+    },
     // file cards: title from the tree, md text, image address, a file picked from the project
-    fileInfo: (p) => { const n = tree.node(normalize(p)); return { title: n?.title ?? basename(p), exists: !!n || isImage(p) }; },
-    readFile: (p) => api.file(S.project, normalize(p)).then((r) => r.content),
-    fileUrl: (p) => fileUrl(normalize(p)),
-    pickFile: async () => (await pickFile({ title: t('File on the canvas'), files: tree.files() }))?.path ?? null,
-    saveImages: (files) => saveCanvasImages(d, files),
+    fileInfo: (p) => { const n = tree.node(cardPath(p) ?? ''); return { title: n?.title ?? basename(p), exists: loose() ? cardPath(p) != null : !!n || isImage(p) }; },
+    readFile: (p) => (cardPath(p) == null ? Promise.reject(new Error(p)) : api.file(S.project, cardPath(p)).then((r) => r.content)),
+    fileUrl: (p) => fileUrl(cardPath(p) ?? ''),
+    pickFile: async () => {
+      const files = loose() ? tree.files().filter((n) => n.path !== d.path && relativeFrom(dirname(d.path), n.path) != null) : tree.files();
+      const f = await pickFile({ title: t('File on the canvas'), files });
+      return f ? (loose() ? relativeFrom(dirname(d.path), f.path) : f.path) : null;
+    },
+    saveImages: async (files) => { const paths = await saveCanvasImages(d, files); return loose() ? paths.map((p) => relativeFrom(dirname(d.path), p)) : paths; },
   });
   d.ed.el.hidden = true;
   $('#editors').append(d.ed.el);
@@ -332,7 +361,9 @@ function insertImageLink(img) {
   // (tab() without a path would return the active tab — the image itself)
   const d = (S.lastDoc && tab(S.lastDoc)) || S.tabs.filter(isDocTab).pop();
   if (!d) return toast(t('Open the document to insert the image into, then come back to this tab.'), true);
-  d.ed.cmd('block', `![${basename(img.path).replace(/\.[^.]+$/, '').replace(/[[\]\\|]+/g, ' ')}](${linkTo(d.path, img.path)})`);
+  const href = linkFrom(d.path, img.path);
+  if (href == null) return toast(t('The image is on another disk: a link to it is not possible.'), true);
+  d.ed.cmd('block', `![${basename(img.path).replace(/\.[^.]+$/, '').replace(/[[\]\\|]+/g, ' ')}](${href})`);
   activate(d.path);
   toast(t('Inserted into "{title}"', { title: d.title }));
 }
@@ -418,6 +449,10 @@ function renderNotice() {
 }
 // file path as breadcrumbs: folder and file titles from the tree, the on-disk name where there is none
 function crumbs(path) {
+  if (loose()) { // a file without a project: its folder on disk and the file
+    return h('span', { class: 'path', 'data-tip': osPath(path) }, h('span', { class: 'crumb', text: osPath(dirname(path)) }), h('span', { class: 'crumb-sep', text: '›' }),
+      h('span', { class: `ico ${tabIcon(path)}` }), h('span', { class: 'crumb', text: tree.node(path)?.title || basename(path) }));
+  }
   const parts = path.split('/'), out = [];
   parts.forEach((p, i) => {
     const full = parts.slice(0, i + 1).join('/');
@@ -436,7 +471,9 @@ function renderStatus() {
   if (cr.firstChild?.dataset.tip !== x.path || cr.dataset.rev !== S.rev) {
     cr.dataset.rev = S.rev;
     // next to the path — copy the file address from the project root (like «Скопировать путь» (Copy path) in the tree menu)
-    const path = x.path, btn = h('button', { class: 'tb icon crumb-copy', 'data-tip': t('Copy the file address from the project root'), 'aria-label': t('Copy the file address'), onclick: () => copy(path) }, h('span', { class: 'ico copy' }));
+    const path = x.path, btn = loose()
+      ? h('button', { class: 'tb icon crumb-copy', 'data-tip': t('Copy the file path'), 'aria-label': t('Copy the file path'), onclick: () => copy(osPath(path)) }, h('span', { class: 'ico copy' }))
+      : h('button', { class: 'tb icon crumb-copy', 'data-tip': t('Copy the file address from the project root'), 'aria-label': t('Copy the file address'), onclick: () => copy(path) }, h('span', { class: 'ico copy' }));
     cr.replaceChildren(crumbs(path), btn);
   }
   if (isJsonTab(x) || isCanvasTab(x)) return el.replaceChildren(...statusExtra(x), ...x.ed.statusParts.map((p) => h('span', { class: p.err ? 'st-err' : '', text: p.text })), h('span', { text: t('{n} chars', { n: x.ed.value.length }) }), h('span', { text: x.eol }));
@@ -476,6 +513,7 @@ async function poll() {
 async function copy(text) { try { await navigator.clipboard.writeText(text); toast(t('Copied')); } catch { toast(t('Could not copy'), true); } }
 
 async function newItem(kind, dir = tree.currentDir()) {
+  if (loose()) return;
   const what = kind === 'file' ? t('New file') : t('New folder');
   let touched = false;
   // upload into the same folder (task 53): files from «New file», a whole folder from «New folder» (where the browser can)
@@ -644,7 +682,7 @@ async function removeNode(node) {
 }
 /** Project trash (task 36): restored items reappear in the tree and get selected. */
 function showTrash() {
-  if (!S.project) return;
+  if (!S.project || loose()) return;
   openTrash({
     project: S.project, title: projectTitle(), fail,
     onRestored: async (p, renamed) => {
@@ -694,6 +732,13 @@ function openImageUrl(url) {
   openFile(rel);
 }
 function nodeMenu(node, x, y, { fav = false } = {}) {
+  if (loose()) { // the «Файлы» list: the file stays where it is on disk
+    if (!node) return showMenu(x, y, [{ label: t('Open file…'), run: openFileDialog }]);
+    return showMenu(x, y, [{ label: t('Open'), run: () => openFile(node.path) }, '-',
+      { label: t('Copy path'), run: () => copy(osPath(node.path)) },
+      { label: t('Connect the folder as a project'), run: () => connectLoose(node) }, '-',
+      { label: t('Remove from the list'), run: () => unlist(node) }]);
+  }
   const dir = !node ? '' : node.type === 'dir' ? node.path : dirname(node.path);
   const items = [];
   if (node?.type === 'asset') { // other file: no title and slug; moved and copied — menu, Ctrl+X / C / V, dragging
@@ -744,10 +789,12 @@ async function insertLink() {
   const cur = d.ed.linkInfo();
   const v = await linkDialog({
     title: cur.exists ? t('Edit link') : t('Link'), okLabel: cur.exists ? t('Save') : t('Insert'),
-    text: cur.text, href: cur.href, exists: cur.exists, files: tree.files().filter((n) => n.path !== d.path),
+    text: cur.text, href: cur.href, exists: cur.exists,
+    // «Файлы»: other documents of the list on the same disk
+    files: tree.files().filter((n) => n.path !== d.path && (!loose() || (!isImage(n.name) && linkFrom(d.path, n.path) != null))),
   });
   if (!v) return d.ed.focus();
-  if (v.file) return d.ed.cmd('setLink', v.text || v.file.title, linkTo(d.path, v.file.path), cur.from, cur.to, cur.tail);
+  if (v.file) return d.ed.cmd('setLink', v.text || v.file.title, linkFrom(d.path, v.file.path), cur.from, cur.to, cur.tail);
   const href = webHref(v.href);
   d.ed.cmd('setLink', v.text || href || cur.text, href, cur.from, cur.to, cur.tail);
 }
@@ -777,8 +824,33 @@ function openLink(d, url) {
   let rel = url.split(/[#?]/)[0];
   if (!rel) return;
   try { rel = decodeURI(rel); } catch { /* leave as is */ }
-  const target = normalize(dirname(d.path) ? `${dirname(d.path)}/${rel}` : rel);
+  const target = pathFrom(d.path, rel);
+  if (loose()) return isImage(target ?? '') ? openFile(target) : openLoose(target); // a file of the link joins the list
   if (tree.node(target)?.type === 'file') { tree.reveal(target); openFile(target); } else toast(t('No file at this link: {path}', { path: target }), true);
+}
+/** «Файлы»: a file by its full path joins the list (a link, a file card) and opens. */
+async function openLoose(path) {
+  if (!path) return toast(t('No file at this link: {path}', { path: '..' }), true);
+  if (!tree.node(path)) {
+    try { path = (await api.looseAdd(path)).path; } catch (e) { return toast(e.status === 404 ? t('No file at this link: {path}', { path: osPath(path) }) : e.message, true); }
+    S.rev = ''; await refreshTree().catch(fail);
+  }
+  tree.reveal(path); await openFile(path);
+}
+/** «Убрать из списка» (Remove from the list): the tab closes (unsaved edits are saved first), the file stays on disk. */
+async function unlist(node) {
+  if (tab(node.path)) await closeTab(node.path);
+  if (tab(node.path)) return; // closing was cancelled
+  try { await api.looseRemove(node.path); } catch (e) { return fail(e); }
+  S.rev = ''; await refreshTree().catch(fail);
+}
+/** «Подключить папку как проект» (Connect the folder as a project): the file opens in its project and leaves the list. */
+async function connectLoose(node) {
+  await flushAll();
+  let r;
+  try { r = await api.looseProject(node.path); } catch (e) { return fail(e); }
+  if (tab(node.path)) { tab(node.path).dirty = false; await closeTab(node.path); } // saved above; reopens in the project
+  await openFrom(r);
 }
 /** Address of a document image on the mdhub server; null — the image is not from the project (no loading from the web). */
 function imageUrl(d, src) {
@@ -787,8 +859,8 @@ function imageUrl(d, src) {
   let rel = src.split(/[#?]/)[0];
   if (!rel) return null;
   try { rel = decodeURI(rel); } catch { /* leave as is */ }
-  const target = normalize(dirname(d.path) ? `${dirname(d.path)}/${rel}` : rel);
-  return `/files/${encodeURIComponent(S.project)}/${target.split('/').map(encodeURIComponent).join('/')}`;
+  const target = pathFrom(d.path, rel);
+  return target == null ? null : fileUrl(target);
 }
 // ---------- transfer of files and folders into the project (task 31; transfer.js) ----------
 const uploadInput = h('input', { type: 'file', multiple: true, hidden: true });
@@ -831,6 +903,7 @@ async function transferInto(dir, itemsPromise) {
 document.addEventListener('paste', (e) => {
   const files = [...(e.clipboardData?.files || [])];
   if (!$('#tree').contains(document.activeElement)) return;
+  if (loose()) { if (files.length) { e.preventDefault(); openDropped(files); } return; } // «Файлы»: copied in Explorer — opened
   // no files from Explorer — what was cut or copied in the tree itself (task 42)
   if (!files.length) { if (clipNode()) { e.preventDefault(); pasteClip(null); } return; }
   e.preventDefault();
@@ -848,7 +921,7 @@ const toBase64 = (file) => new Promise((resolve, reject) => {
 /** Put an image file into the img folder next to the document; returns the address for a link from this document. */
 async function uploadImage(d, file) {
   if (file.size > IMAGE_MAX) throw new Error(t('Image "{name}" is larger than 15 MB.', { name: file.name }));
-  return linkTo(d.path, (await api.image(S.project, d.path, file.name, await toBase64(file))).path);
+  return linkFrom(d.path, (await api.image(S.project, d.path, file.name, await toBase64(file))).path);
 }
 /**
  * Put images into the img folder next to the document and insert their markup at the caret (or into a table cell).
@@ -912,7 +985,7 @@ const toolbar = buildToolbar($('#toolbar'), (name, ...args) => tab()?.ed.cmd(nam
   link: insertLink,
   table: insertTable,
   image: async () => { const d = docTab(); if (!d) return; const files = await pickImages(true); if (files.length) insertImages(d, files); },
-  toc: () => { const d = docTab(); if (d) insertToc(tree.node(dirname(d.path))); },
+  toc: () => { const d = docTab(); if (!d) return; if (loose()) return toast(t('The table of contents is built from a project folder.'), true); insertToc(tree.node(dirname(d.path))); },
   // «Проверка орфографии» — the same setting as in «Настройки» (Settings): on — all documents are checked, the button is lit
   spell: OWN_SPELL ? {
     shown: () => prefs.spell,
@@ -975,6 +1048,7 @@ $('#mode-find').onclick = () => openFind();
 
 // ---------- events ----------
 $('#btn-new-file').onclick = () => S.project && newItem('file');
+$('#btn-open-file').onclick = () => openFileDialog();
 $('#btn-new-dir').onclick = () => S.project && newItem('dir');
 $('#btn-all-files').onclick = () => setShowAll(!showAll);
 $('#btn-trash').onclick = showTrash;
@@ -1041,11 +1115,51 @@ addEventListener('keydown', (e) => {
   if (!document.querySelector('.dialog') && S.active) closeTab(S.active);
 });
 // a file dropped outside the editor would be opened by the browser instead of mdhub; over the editor we show it is accepted
+const hasFiles = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
 for (const type of ['dragover', 'drop']) addEventListener(type, (e) => {
-  if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
+  if (!hasFiles(e)) return;
   e.preventDefault();
-  if (type === 'dragover') e.dataTransfer.dropEffect = e.target.closest?.('.ed, #tree') ? 'copy' : 'none';
+  if (type === 'dragover') e.dataTransfer.dropEffect = CONFIG.loose || e.target.closest?.('.ed, #tree') ? 'copy' : 'none';
 });
+// on a PC a file dropped into the window opens (task 60): in its project or in «Файлы». Not here: images onto a Markdown
+// document (the editor inserts them) and anything onto the tree of a project (transfer into the project)
+addEventListener('drop', (e) => {
+  if (!CONFIG.loose || !hasFiles(e)) return;
+  if (!loose() && e.target.closest?.('#tree, #favs')) return;
+  const files = [...e.dataTransfer.files], x = tab();
+  if (isDocTab(x) && x.ed.el.contains(e.target) && !files.some((f) => /\.(md|json|canvas)$/i.test(f.name))) return;
+  e.preventDefault(); e.stopPropagation();
+  openDropped(files);
+}, true);
+/**
+ * Files dropped into the window or pasted into the «Файлы» list: the browser gives no path — the server finds it by name,
+ * size and time in the open Explorer windows, on the desktop, in Downloads and Documents.
+ */
+async function openDropped(files) {
+  const list = files.filter((f) => LOOSE_EXT.test(f.name));
+  if (!list.length) { if (files.length) toast(t('MDhub opens .md, .json, .canvas files and images.'), true); return; }
+  if (!CONFIG.dropOpen) return toast(t('A dropped file opens only in MDhub for Windows. Use «Open file…».'), true);
+  let r;
+  try { r = await api.locate(list.map((f) => ({ name: f.name, size: f.size, mtime: f.lastModified }))); } catch (e) { return fail(e); }
+  const lost = [];
+  for (const [i, p] of r.paths.entries()) {
+    if (!p) { lost.push(list[i].name); continue; }
+    try { await openFrom(await api.openFile(p)); } catch (e) { fail(e); }
+  }
+  if (lost.length) toast(t('Not found on disk: {names}. Drop the file from an Explorer window or use «Open file…».', { names: lost.join(', ') }), true);
+}
+/** «Открыть файл…» (Open file…): the system picker (MDhub.exe), without it — the path typed in. */
+async function openFileDialog() {
+  if (CONFIG.pickFolder) {
+    let r;
+    try { r = await api.pickFile(); } catch (e) { return fail(e); }
+    for (const it of r.items) { if (it.error) toast(it.error, true); else await openFrom(it).catch(fail); }
+    return;
+  }
+  const v = await formDialog({ title: t('Open file'), okLabel: t('Open'), fields: [{ name: 'path', label: t('Full path'), placeholder: 'D:\\Docs\\note.md' }],
+    submit: (vals) => api.openFile(vals.path) });
+  if (v) await openFrom(v).catch(fail);
+}
 addEventListener('focus', poll);
 document.addEventListener('visibilitychange', () => (document.hidden ? flushAll() : poll()));
 addEventListener('beforeunload', (e) => { if (S.tabs.some((x) => x.dirty)) { flushAll(); e.preventDefault(); } });
@@ -1053,7 +1167,7 @@ setInterval(poll, POLL_MS);
 if (narrow()) showTree(false);
 
 // for agent checks from the page console
-window.__mdhub = { state: S, tab, tree, editorKind, openFile, save, poll, loadProjects };
+window.__mdhub = { state: S, tab, tree, editorKind, openFile, save, poll, loadProjects, openFrom, openDropped };
 
 // MDhub window for Windows: ?project=&file= — open a file (how the window opens from Explorer); files for an already open
 // window are queued by the server in /api/inbox; the window takes them when brought to front and every few seconds. Only the
@@ -1062,7 +1176,9 @@ const isWindow = () => sessionStorage.getItem('mdhub:window') === '1';
 async function openFrom({ project, file, added, title }) {
   if (added) toast(t('Folder connected as project "{title}"', { title: title ?? project }));
   if (added || project !== S.project) await loadProjects(project);
-  if (file && S.project === project) { if (tree.node(file)) await openFile(file); else toast(t('The file is not in the structure: {path}', { path: file }), true); }
+  if (!file || S.project !== project) return;
+  if (!tree.node(file)) { S.rev = ''; await refreshTree().catch(() => {}); } // «Файлы»: the file has just joined the list
+  if (tree.node(file) || isImage(file)) { tree.reveal(file); await openFile(file); } else toast(t('The file is not in the structure: {path}', { path: file }), true);
 }
 let inboxBusy = false;
 async function checkInbox() {

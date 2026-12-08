@@ -148,4 +148,15 @@ export default {
   'sync': 'синхронизация',
   'conflict': 'конфликт',
   'The folder is empty': 'Папка пуста',
+  // files without a project (task 60): the «Файлы» list
+  'Files': 'Файлы',
+  'The image is on another disk: a link to it is not possible.': 'Картинка на другом диске: ссылку на неё не сделать.',
+  'Copy the file path': 'Скопировать путь к файлу',
+  'Open file…': 'Открыть файл…',
+  'Connect the folder as a project': 'Подключить папку как проект',
+  'The table of contents is built from a project folder.': 'Оглавление строится по папке проекта.',
+  'MDhub opens .md, .json, .canvas files and images.': 'MDhub открывает файлы .md, .json, .canvas и картинки.',
+  'A dropped file opens only in MDhub for Windows. Use «Open file…».': 'Брошенный файл открывается только в MDhub для Windows. Используйте «Открыть файл…».',
+  'Not found on disk: {names}. Drop the file from an Explorer window or use «Open file…».': 'Не нашёл на диске: {names}. Перетащите файл из окна Проводника или используйте «Открыть файл…».',
+  'Full path': 'Полный путь',
 };

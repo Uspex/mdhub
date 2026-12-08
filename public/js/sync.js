@@ -7,6 +7,7 @@ import { openOverlay, formDialog } from './dialogs.js';
 import { compareBuilds } from './shared/version.js';
 import { slugify, isSlug } from './shared/slug.js';
 import { t, lang } from './i18n.js';
+import { FILES } from './shared/loose.js';
 import { conflictDialog, previewNodes, fileRow } from './conflicts.js';
 
 const POLL_MS = 5000;
@@ -31,7 +32,8 @@ const current = () => status?.projects?.[hub()?.state.project] ?? null;
 function render() {
   const p = current();
   // no project open yet (main.js is loading) — don't show sync, otherwise "Not synced" would flash
-  const show = config && (config.mode === 'server' || (config.sync && status && hub()?.state.project));
+  // the «Файлы» list (files without a project) is not synced
+  const show = config && (config.mode === 'server' || (config.sync && status && hub()?.state.project && hub().state.project !== FILES));
   badge.hidden = !show;
   if (!show) return;
   let text = '', cls = '', tip = '';
@@ -273,7 +275,7 @@ badge.onclick = async () => {
   const r = badge.getBoundingClientRect(), x = r.left, y = r.bottom + 4;
   const id = hub()?.state.project, p = current();
   const items = [];
-  if (config.sync && id) {
+  if (config.sync && id && id !== FILES) {
     const synced = p && p.state !== 'error' ? ` · ${t('Last sync: {time}', { time: timeOf(p.lastOk) })}` : '';
     if (status?.self) items.push(...versionLines(synced));
     if (p) {

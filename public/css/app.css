@@ -100,6 +100,13 @@ input, select, button, textarea { font-family: inherit; font-size: inherit; colo
 .pmenu.editing .pm-proj.cur::after { display: none; }
 .pm-proj.gone .pm-text { opacity: 0.55; }
 .pm-proj.remote .pbadge { opacity: 0.6; }
+/* the «Файлы» list (files without a project): a neutral badge with a file icon instead of letters */
+.pbadge.files { background: var(--bg3); }
+.pbadge.files .ico { background-color: var(--text-hi); }
+.pbadge.sm.files .ico { width: 14px; height: 14px; -webkit-mask-size: 14px 14px; mask-size: 14px 14px; }
+/* «Файлы»: no new files and folders, «all files» and trash — «Open file…» instead */
+#btn-open-file, #app.loose #btn-new-file, #app.loose #btn-new-dir, #app.loose #btn-all-files, #app.loose #btn-trash { display: none; }
+#app.loose #btn-open-file { display: inline-flex; }
 .pm-proj.remote .pm-title { color: var(--text-dim); }
 .pm-proj.remote::after { content: "+"; flex: 0 0 auto; margin: 0 2px; color: var(--accent); font-size: 15px; line-height: 1; }
 .pmenu.editing .pm-proj.remote::after { display: none; }
@@ -359,6 +366,9 @@ s.tglyph { text-decoration-thickness: 1.5px; }
 .ed-plain::selection { background: #414a2a; }
 
 /* ---------- editor: what is shown in place of markup marks ---------- */
+/* list lines: hanging indent (padding and text-indent — editor-cm.js, listDeco); inline blocks inside must not inherit it */
+.cm-md-li * { text-indent: 0; }
+.cm-md-num { display: inline-block; }
 .cm-md-bullet { display: inline-block; width: 1em; color: var(--text-dim); font-weight: 700; }
 .cm-md-hr { display: inline-block; width: 100%; height: 0; border-top: 1px solid var(--line2); vertical-align: middle; }
 .cm-md-check { display: inline-block; width: 15px; height: 15px; margin-right: 7px; border: 1px solid var(--line3); border-radius: 4px; background: transparent; color: var(--accent-ink); font-size: 12px; font-weight: 800; line-height: 13px; text-align: center; vertical-align: -2px; cursor: pointer; user-select: none; }

@@ -150,20 +150,37 @@ export function tree(root, { all = false } = {}) {
 // ---------- documents ----------
 export function readDoc(root, rel) {
   if (!isDoc(rel)) throw bad('Only .md, .json and .canvas files can be opened.');
-  const abs = resolveIn(root, rel);
+  return readAt(resolveIn(root, rel), rel);
+}
+/** A document by its absolute path; shown — its path for the client and the messages. */
+export function readAt(abs, shown) {
+  if (!isDoc(abs)) throw bad('Only .md, .json and .canvas files can be opened.');
+  const rel = shown;
   let buf;
   try { buf = fs.readFileSync(abs); } catch { throw new HubError(404, 'File not found: {path}', undefined, { path: rel }); }
   const text = buf.toString('utf8').replace(/^﻿/, '');
   return { path: rel, content: text.replace(/\r\n?/g, '\n'), hash: hashOf(buf), eol: /\r\n/.test(text) ? 'CRLF' : 'LF' };
 }
 export function statDoc(root, rel) {
-  try { return hashOf(fs.readFileSync(resolveIn(root, rel))); } catch { return null; }
+  try { return statAt(resolveIn(root, rel)); } catch { return null; }
+}
+export function statAt(abs) {
+  try { return hashOf(fs.readFileSync(abs)); } catch { return null; }
 }
 /** Write with a version check. Line endings and BOM stay as in the file on disk; an unchanged file is not touched. */
 export function writeDoc(root, rel, content, baseHash) {
   if (!isDoc(rel)) throw bad('Only .md, .json and .canvas files can be saved.');
+  const { before, ...r } = writeAt(resolveIn(root, rel), content, baseHash);
+  if (!r.changed) return r;
+  return { ...r, ...imagesAfterSave(root, rel, before, content.replace(/\r\n?/g, '\n')) };
+}
+/**
+ * Writing by the absolute path, without a project: the version check, line endings and BOM — as in writeDoc; before —
+ * the text that was on disk (the image cleanup of a project compares it with the new one).
+ */
+export function writeAt(abs, content, baseHash) {
+  if (!isDoc(abs)) throw bad('Only .md, .json and .canvas files can be saved.');
   if (typeof content !== 'string') throw bad('No content.');
-  const abs = resolveIn(root, rel);
   let cur = null;
   try { cur = fs.readFileSync(abs); } catch { /* no file */ }
   if (!cur) throw new HubError(409, 'The file was deleted or moved on disk.', { gone: true });
@@ -175,8 +192,7 @@ export function writeDoc(root, rel, content, baseHash) {
   const buf = Buffer.from(text, 'utf8');
   if (buf.equals(cur)) return { hash: baseHash, changed: false };
   writeAtomic(abs, buf);
-  const images = imagesAfterSave(root, rel, curText.replace(/^﻿/, '').replace(/\r\n?/g, '\n'), content.replace(/\r\n?/g, '\n'));
-  return { hash: hashOf(buf), changed: true, ...images };
+  return { hash: hashOf(buf), changed: true, before: curText.replace(/^﻿/, '').replace(/\r\n?/g, '\n') };
 }
 
 // ---------- document images ----------
@@ -199,25 +215,32 @@ function imageExt(buf) {
  */
 export function saveImage(root, docRel, name, buf) {
   if (!/\.(md|canvas)$/i.test(String(docRel ?? '')) || !fs.existsSync(resolveIn(root, docRel))) throw new HubError(404, 'Document not found: {path}', undefined, { path: docRel });
+  const dirRel = dirname(docRel) ? `${dirname(docRel)}/img` : 'img';
+  resolveIn(root, dirRel);
+  const r = saveImageNear(resolveIn(root, docRel), dirRel, name, buf);
+  return { path: `${dirRel}/${r.name}`, ...r };
+}
+/** saveImage by the absolute path of the document (md or canvas), without a project; shownDir — its img folder for messages. */
+export function saveImageNear(docAbs, shownDir, name, buf) {
+  if (!/\.(md|canvas)$/i.test(docAbs) || !fs.existsSync(docAbs)) throw new HubError(404, 'Document not found: {path}', undefined, { path: docAbs });
   if (!buf.length) throw bad('Empty file.');
   if (buf.length > IMAGE_MAX) throw new HubError(413, 'The image is larger than 15 MB.');
   const ext = imageExt(buf);
   if (!ext) throw bad('This is not an image. PNG, JPG, GIF, WebP and SVG can be inserted.');
-  const dirRel = dirname(docRel) ? `${dirname(docRel)}/img` : 'img';
-  const dirAbs = resolveIn(root, dirRel);
-  try { fs.mkdirSync(dirAbs, { recursive: true }); } catch { throw bad('Could not create the folder {path}.', { path: dirRel }); }
+  const dirAbs = path.join(path.dirname(docAbs), 'img');
+  try { fs.mkdirSync(dirAbs, { recursive: true }); } catch { throw bad('Could not create the folder {path}.', { path: shownDir }); }
   const names = fs.readdirSync(dirAbs);
   for (const n of names) {
     if (path.extname(n).toLowerCase() !== ext) continue;
     const abs = path.join(dirAbs, n), st = fs.statSync(abs);
-    if (st.isFile() && st.size === buf.length && fs.readFileSync(abs).equals(buf)) return { path: `${dirRel}/${n}`, name: n, reused: true };
+    if (st.isFile() && st.size === buf.length && fs.readFileSync(abs).equals(buf)) return { name: n, reused: true };
   }
   const own = path.parse(basename(String(name ?? '').replace(/\\/g, '/'))).name;
   const generic = !own.trim() || /^(image|изображение|untitled)$/i.test(own.trim());
   const stems = new Set(names.map((n) => path.parse(n).name.toLowerCase()));
-  const file = uniqueSlug(slugify(generic ? stem(basename(docRel)) : own), (s) => stems.has(s)) + ext;
+  const file = uniqueSlug(slugify(generic ? stem(path.basename(docAbs)) : own), (s) => stems.has(s)) + ext;
   fs.writeFileSync(path.join(dirAbs, file), buf, { flag: 'wx' });
-  return { path: `${dirRel}/${file}`, name: file, reused: false };
+  return { name: file, reused: false };
 }
 
 /**
@@ -227,7 +250,10 @@ export function saveImage(root, docRel, name, buf) {
  */
 const sameKind = (a, b) => a.replace('.jpeg', '.jpg') === b.replace('.jpeg', '.jpg');
 export function replaceImage(root, rel, buf) {
-  const abs = resolveIn(root, rel);
+  return replaceImageAt(resolveIn(root, rel), rel, buf);
+}
+/** replaceImage by the absolute path; rel — the path the client knows (it comes back in the reply). */
+export function replaceImageAt(abs, rel, buf) {
   if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new HubError(404, 'File not found: {path}', undefined, { path: rel });
   const have = path.extname(rel).toLowerCase();
   if (!['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'].includes(have)) throw bad('Only images can be replaced.');
